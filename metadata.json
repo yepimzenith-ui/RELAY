@@ -1,0 +1,6 @@
+{
+  "name": "RELAY",
+  "description": "A modern, futuristic communication platform featuring real-time international messaging, communities, voice channels, free Relay Boost personalisation, and granular role-based moderation.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,1875 @@
+# RELAY — ULTIMATE MASTER DEVELOPMENT PROMPT
+## Complete Communication Platform — Design, Development, Security & Functionality
+
+Act as a senior full-stack developer, software architect, UI/UX designer, database engineer, security specialist, and real-time communication systems developer.
+
+Your task is to improve and complete my existing communication platform called **RELAY**.
+
+Relay is a modern, international communication platform inspired by Discord's layout and communication features, with its own unique identity, design, and advanced customisation.
+
+**THIS IS AN EXISTING PROJECT. DO NOT START A NEW PROJECT.**
+
+Inspect the existing codebase before making changes. Preserve all working functionality, existing user accounts, database records, authentication, design elements, and features.
+
+Do not unnecessarily replace existing systems or rebuild the application from scratch.
+
+The objective is to turn Relay into a complete, secure, smooth, and genuinely functional communication platform.
+
+---
+
+# 1. RELAY BRANDING AND DESIGN
+
+Relay must have its own visual identity.
+
+### Design direction
+- Modern.
+- Futuristic.
+- Minimal.
+- Dark-themed.
+- Smooth.
+- Colourful.
+- Professional.
+- Customisable.
+- Welcoming.
+
+Take inspiration from Discord's communication layout, but do not directly copy its branding, icons, assets, or exact interface.
+
+### Main application layout
+
+Create:
+
+1. A left sidebar for servers and direct messages.
+2. A channel sidebar for server categories and channels.
+3. A central chat and conversation area.
+4. An optional right sidebar for community members.
+5. A message composer at the bottom.
+6. A top navigation area containing search, notifications, and account controls.
+
+Include:
+- Custom profile pictures.
+- Online status indicators.
+- Custom profile banners.
+- Profile previews.
+- Beautiful message layouts.
+- Smooth navigation.
+- Modern dropdown menus.
+- Custom icons.
+- Attractive settings pages.
+- Loading animations.
+- Responsive layouts.
+
+### International identity
+
+Relay is a worldwide application.
+
+Do not make the interface, branding, default examples, or design specifically African, Kenyan, or centred around any single country.
+
+Use internationally neutral branding.
+
+Support people communicating across countries, different time zones, and different devices.
+
+Use English as the initial interface language, with the architecture ready for translations.
+
+---
+
+# 2. WELCOMING SIGNUP AND LOGIN SYSTEM
+
+Improve the existing signup and login experience.
+
+Do not make authentication look like a boring corporate form.
+
+### Signup page
+
+Use the welcoming headline:
+
+"Your people. Your spaces. Your conversations. Welcome to Relay."
+
+Include:
+- Relay branding.
+- Attractive background gradients.
+- Smooth animations.
+- Friendly messaging.
+- Clean input fields.
+- Username creation.
+- Email input.
+- Password input.
+- Password visibility controls.
+- Password strength indicator.
+- Password requirements.
+- Helpful validation.
+- Terms of Service.
+- Privacy Policy.
+- Create Account button.
+- Link to existing accounts.
+
+### Login page
+
+Use the greeting:
+
+"Welcome back. Your conversations are waiting."
+
+Include:
+- Email.
+- Password.
+- Show/hide password.
+- Remember me.
+- Forgot password.
+- Sign-in button.
+- Create account link.
+- Email verification reminders.
+- Clear error messages.
+
+Make the signup and login pages visually consistent.
+
+### First-time onboarding
+
+After email verification, allow users to:
+- Choose a display name.
+- Upload a profile picture.
+- Choose a profile theme.
+- Set a custom status.
+- Find friends.
+- Create a server.
+- Join a community.
+- Explore Relay Boost.
+
+Make onboarding optional and skippable.
+
+---
+
+# 3. EMAIL VERIFICATION AND ACCOUNT RECOVERY
+
+Implement secure email-based account verification.
+
+### Email verification
+
+1. User creates an account.
+2. Relay sends an email verification link.
+3. User opens the link.
+4. Relay verifies the account.
+5. User can now log in.
+
+Unverified accounts must not be allowed into the main application.
+
+Include:
+- Resend verification.
+- Expiring verification links.
+- Verification status.
+- Email changes with re-verification.
+- Success and error screens.
+
+### Password recovery
+
+I want recovery through secure email links, not numeric codes as the primary method.
+
+The process:
+
+1. User selects Forgot Password.
+2. User enters their registered email.
+3. Relay sends a secure recovery link.
+4. User opens the link.
+5. Relay checks the recovery token.
+6. User creates a new password.
+7. Token becomes invalid.
+8. Existing sessions can be revoked.
+
+Recovery links must be:
+- Unique.
+- Secure.
+- Single-use.
+- Time-limited.
+- Invalidated after use.
+
+Avoid revealing whether an email belongs to a registered account.
+
+Provide an appropriate recovery process for users who have lost access to their registered email.
+
+Use a reliable email delivery provider with a suitable free tier where possible.
+
+Do not pretend emails have been sent when the backend has not actually delivered them.
+
+---
+
+# 4. ACCOUNT SYSTEM AND USER PROFILES
+
+Every user should have:
+
+- Unique username.
+- Display name.
+- Profile picture.
+- Profile banner.
+- Biography.
+- Custom status.
+- Online status.
+- Profile theme.
+- Avatar decorations.
+- Profile visuals.
+- Badges.
+- Privacy settings.
+- Friend list.
+- Block list.
+
+Allow users to edit their accounts and customise their appearance.
+
+### Profile statuses
+
+Use familiar and recognisable status colours:
+
+- Green: Online.
+- Yellow: Idle.
+- Red: Do Not Disturb.
+- Grey: Offline.
+
+Allow custom status messages and status expiration options.
+
+---
+
+# 5. RELAY BOOST — FREE NITRO-INSPIRED CUSTOMISATION
+
+Create a dedicated feature system called **RELAY BOOST**.
+
+This is inspired by Discord Nitro's profile and chat customisation, but Relay Boost must be free for everyone.
+
+No required subscriptions, payment systems, or premium currency.
+
+### Profile customisation
+
+Include:
+- Animated profile pictures where supported.
+- Profile banners.
+- Profile decorations.
+- Avatar frames.
+- Animated avatar effects.
+- Profile backgrounds.
+- Custom profile colours.
+- Multi-colour gradients.
+- Custom themes.
+- Glow effects.
+- Border effects.
+- Custom visual overlays.
+- Background patterns.
+- Profile layouts.
+- Custom status styling.
+
+### Chat customisation
+
+Include:
+- Custom emojis.
+- Animated emojis where supported.
+- Custom stickers.
+- Animated stickers.
+- GIF support.
+- Custom reactions.
+- Chat backgrounds.
+- Message appearance customisation.
+- Soundboard.
+- Custom notification sounds.
+
+Add a dedicated Relay Boost settings page.
+
+Users must be able to preview their changes and save them.
+
+---
+
+# 6. ADVANCED PROFILE CUSTOMISATION
+
+This is one of the most important parts of Relay.
+
+Profiles should feel as customisable as Discord Nitro, with even more freedom.
+
+### A. Profile banner system
+
+Fix the existing banner upload functionality.
+
+Allow users to upload images directly from their devices.
+
+Support:
+- PNG.
+- JPG.
+- JPEG.
+- WEBP.
+- GIF.
+- AVIF where supported.
+
+Include:
+- Image preview.
+- Cropping.
+- Drag-to-position.
+- Zoom.
+- Image repositioning.
+- Optional gradients and overlays.
+- Quality preservation.
+- Save.
+- Replace.
+- Remove.
+
+Do not require users to enter external image URLs.
+
+Allow personal artwork, photography, anime artwork, graphics, and other permitted image files.
+
+Apply sensible file-size limits and secure file validation.
+
+### B. Profile picture uploads
+
+Allow users to:
+- Upload images.
+- Preview images.
+- Crop images.
+- Zoom.
+- Reposition.
+- Replace pictures.
+- Remove pictures.
+- Save permanently.
+
+Support common image formats.
+
+### C. Profile themes
+
+Create an advanced theme customiser.
+
+Users must be able to mix multiple colours.
+
+Include:
+- Primary colour.
+- Secondary colour.
+- Accent colour.
+- Background colour.
+- Text colour.
+- Border colour.
+- Gradient colours.
+- Multiple gradient stops.
+- Gradient direction.
+- Transparency.
+- Colour intensity.
+- HEX colour input.
+- RGB colour input.
+
+Examples:
+- Purple and blue.
+- Black and red.
+- Pink and white.
+- Cyan and dark grey.
+- Multi-colour cyberpunk.
+- Completely custom combinations.
+
+Allow users to save multiple themes and switch between them.
+
+### D. Avatar decorations
+
+Fix the existing avatar decoration system.
+
+Add:
+- Anime-inspired decorations.
+- Futuristic decorations.
+- Cyberpunk decorations.
+- Neon frames.
+- Minimal decorations.
+- Seasonal decorations.
+- Abstract frames.
+- Animated decorations.
+- Elegant decorations.
+- Special profile effects.
+
+Allow users to preview, equip, remove, and switch decorations.
+
+Ensure decorations display correctly in:
+- Profiles.
+- Messages.
+- Member lists.
+- User cards.
+- Profile previews.
+
+### E. Profile visuals
+
+Add:
+- Animated backgrounds.
+- Visual overlays.
+- Gradient effects.
+- Glow effects.
+- Border effects.
+- Particle effects.
+- Background patterns.
+- Profile accents.
+- Customisable profile cards.
+
+### F. Different customisation modes
+
+Provide several editing experiences:
+
+1. Preset Mode — ready-made designs.
+2. Advanced Mode — manual editing.
+3. Upload Mode — personal images and supported assets.
+4. Mix and Match Mode — combine themes, effects, and decorations.
+
+### G. Live profile preview
+
+This is essential.
+
+Users must see their profile update live while changing:
+- Banners.
+- Profile pictures.
+- Colours.
+- Gradients.
+- Decorations.
+- Visual effects.
+- Layouts.
+
+Include Save, Cancel, and Reset buttons.
+
+Make all saved profile changes persist after refreshing and logging back in.
+
+### H. Profile commands
+
+Add a command palette with functional quick actions:
+
+`/profile` — Open profile.
+
+`/profile edit` — Edit profile.
+
+`/profile banner` — Change banner.
+
+`/profile theme` — Open theme customisation.
+
+`/profile decoration` — Change avatar decoration.
+
+`/profile effects` — Manage visuals.
+
+`/profile status` — Change status.
+
+`/profile preview` — Preview profile.
+
+`/profile reset` — Reset appearance.
+
+`/theme save` — Save current theme.
+
+Commands must trigger real application functionality.
+
+---
+
+# 7. FIX PROFILE IMAGE STORAGE AND URL FUNCTIONALITY
+
+The current profile picture and banner uploading system is broken.
+
+Users cannot reliably upload and display their images.
+
+Investigate the actual problem.
+
+Inspect:
+- Image upload endpoints.
+- Storage configuration.
+- Database image fields.
+- File permissions.
+- Generated image references.
+- Authentication.
+- Failed requests.
+- CORS where applicable.
+- Image rendering.
+- Storage persistence.
+
+### Correct upload process
+
+1. User selects an image from their device.
+2. Frontend validates the file.
+3. Backend validates the uploaded content.
+4. Image is uploaded to persistent storage.
+5. Database stores the image reference.
+6. Profile retrieves the stored image.
+7. Image remains available after refresh and login.
+
+Do not use temporary browser storage as permanent storage.
+
+Do not make users paste URLs.
+
+Use secure permanent storage and prevent users from changing other people's profile images.
+
+Test with actual device images.
+
+---
+
+# 8. FRIENDS AND SOCIAL FEATURES
+
+Implement:
+
+- Friend requests.
+- Accept and decline requests.
+- Friend lists.
+- Online friends.
+- Offline friends.
+- Recently active friends.
+- Direct messages.
+- Group conversations.
+- User search.
+- Public profiles.
+- Blocking.
+- Unblocking.
+- Friend removal.
+- Privacy settings.
+
+Allow users to control who can message them and send requests.
+
+---
+
+# 9. REAL-TIME MESSAGING SYSTEM
+
+Build a fully working messaging system.
+
+Include:
+- Direct messages.
+- Group chats.
+- Message replies.
+- Message editing.
+- Message deletion.
+- Message reactions.
+- Emoji support.
+- Image sharing.
+- File sharing.
+- GIFs.
+- Stickers.
+- Typing indicators.
+- Read receipts.
+- Message timestamps.
+- Unread indicators.
+- Pinned messages.
+- Message search.
+- Notifications.
+
+Messages must update in real time without refreshing the page.
+
+### International communication
+
+People in different countries must be able to communicate.
+
+Include:
+- International real-time messaging.
+- Timezone-aware timestamps.
+- Correct date handling.
+- Reliable message delivery.
+- Different language support when available.
+
+Do not restrict communication based on geographical location.
+
+---
+
+# 10. VIEW USER PROFILES WHILE CHATTING
+
+I want to view someone's profile while texting without leaving the conversation.
+
+When I click a username, avatar, or display name, open a profile preview panel.
+
+Show:
+- Profile picture.
+- Avatar decoration.
+- Display name.
+- Username.
+- Biography.
+- Custom status.
+- Online status.
+- Profile banner.
+- Profile theme.
+- Profile visuals.
+- Badges.
+- Mutual friends where available.
+- Shared communities where appropriate.
+
+Buttons:
+- View full profile.
+- Send message.
+- Add friend.
+- Remove friend.
+- Block.
+- Report.
+
+The profile preview must open without navigating away from the conversation.
+
+Allow users to close it and immediately continue chatting.
+
+Make the preview respect the person's complete profile customisation.
+
+---
+
+# 11. GIF SEARCH AND SHARING
+
+I WANT ACTUAL SEARCHABLE GIFS.
+
+Do not remove GIF functionality.
+
+Add a dedicated GIF picker inside the message composer.
+
+Include:
+- GIF search.
+- Trending GIFs.
+- Popular GIFs.
+- Categories.
+- Recently used.
+- Favourite GIFs.
+- Search suggestions.
+- Animated previews.
+- Direct GIF sending.
+
+Users should be able to search, select, and send GIFs without visiting another website.
+
+Support GIFs in:
+- Direct messages.
+- Group chats.
+- Community channels.
+
+The recipient must see the actual animation.
+
+Use a currently supported GIF provider with a suitable free developer option.
+
+Do not build on discontinued API endpoints.
+
+If an external provider is required, verify its current documentation and usage terms before implementation.
+
+Protect API credentials on the backend.
+
+Also allow users to upload their own GIF files.
+
+Do not provide fake search results or static placeholder GIFs.
+
+---
+
+# 12. STICKER SYSTEM
+
+Build a complete sticker system.
+
+Include:
+- Static stickers.
+- Animated stickers.
+- Sticker search.
+- Trending stickers.
+- Categories.
+- Sticker packs.
+- Recent stickers.
+- Favourite stickers.
+- Previews.
+- Custom uploaded stickers.
+
+Support appropriate formats such as PNG, WEBP, and animated WEBP where supported.
+
+Add searchable stickers using a currently supported provider or permitted collections.
+
+Allow community-specific sticker packs with permission controls.
+
+Users must be able to send stickers directly inside conversations.
+
+---
+
+# 13. COMPLETE EMOJI SYSTEM
+
+Provide a comprehensive Unicode emoji collection.
+
+Use a maintained emoji dataset and supported rendering system.
+
+Include:
+- Smileys.
+- People.
+- Animals.
+- Food.
+- Travel.
+- Activities.
+- Objects.
+- Symbols.
+- Flags.
+- Hearts.
+- Gestures.
+- Supported skin-tone variations.
+- Newer supported emoji.
+
+Include:
+- Search.
+- Categories.
+- Recently used.
+- Favourites.
+- Skin tone selection.
+- Custom emojis.
+- Emoji autocomplete.
+- Animated custom emojis where supported.
+
+Users should be able to insert emojis into messages, reactions, profiles, and statuses.
+
+Support shortcuts such as `:smile:`.
+
+Do not restrict users to a small hardcoded collection.
+
+Use properly licensed or standard Unicode emoji assets.
+
+---
+
+# 14. RELAY SOUNDBOARD
+
+Create a proper soundboard.
+
+Categories:
+- Funny.
+- Reactions.
+- Gaming.
+- Memes.
+- Notifications.
+- Ambient.
+- Original anime-inspired effects.
+- Voice effects.
+- Community sounds.
+
+Include:
+- Search.
+- Preview.
+- Play.
+- Stop.
+- Volume adjustment.
+- Favourites.
+- Recently played.
+- Custom sound uploads.
+- Sound categories.
+
+### Voice-channel integration
+
+Allow users to play permitted soundboard audio in voice channels.
+
+Include:
+- Playback controls.
+- Volume controls.
+- Soundboard mute.
+- User permissions.
+- Community sound collections.
+
+Allow community owners to control uploads and playback permissions.
+
+Use original or properly licensed audio.
+
+Do not display fake soundboard controls.
+
+---
+
+# 15. COMMUNITIES AND SERVERS
+
+Build a complete community system.
+
+Users should be able to:
+- Create servers.
+- Join servers.
+- Leave servers.
+- Invite people.
+- Manage members.
+- Create channels.
+- Delete channels.
+- Rename channels.
+- Create categories.
+- Rearrange categories.
+- Configure roles.
+- Customise server icons.
+- Edit server descriptions.
+- Upload server banners.
+- Configure permissions.
+
+### Server templates
+
+Include:
+
+- Gaming.
+- Friends.
+- Anime.
+- Study.
+- Community.
+- Creator.
+- Technology.
+- Private group.
+- Start from scratch.
+
+Each template should automatically generate suitable categories and channels.
+
+### Example gaming server
+
+- Welcome.
+- Rules.
+- General.
+- Game discussions.
+- Looking for players.
+- Voice lounge.
+- Announcements.
+
+### Example friends server
+
+- Welcome.
+- General.
+- Media.
+- Random.
+- Voice chat.
+
+Make all channels editable.
+
+---
+
+# 16. FIX SERVER CREATION — HIGHEST PRIORITY
+
+THE CURRENT SERVER CREATION SYSTEM DOES NOT WORK PROPERLY.
+
+I cannot successfully create a server.
+
+Investigate and fix the actual issue.
+
+Inspect:
+- Create Server button.
+- Frontend event handlers.
+- Backend creation endpoints.
+- Database tables.
+- Database relationships.
+- Authentication.
+- Permissions.
+- Database policies.
+- Owner assignment.
+- Channel generation.
+- Failed network requests.
+- Error handling.
+
+Do not just redesign the button.
+
+### New creation flow
+
+Add a working button:
+
+**+ Create Server**
+
+Open a simple creation window.
+
+Let the user:
+
+1. Enter a server name.
+2. Select a template.
+3. Upload an optional server icon.
+4. Add a description.
+5. Choose a theme colour.
+6. Click Create.
+
+After creation, automatically:
+
+- Create the database record.
+- Assign the creator as owner.
+- Add the creator as a member.
+- Generate default channels.
+- Generate default roles.
+- Apply sensible permissions.
+- Save the server.
+- Open the server immediately.
+
+### Remove unnecessary URL requirements
+
+Users must not need to paste URLs to:
+- Create servers.
+- Upload icons.
+- Upload banners.
+- Create channels.
+- Configure roles.
+- Set up basic communities.
+
+Use actual device upload controls and permanent internal storage.
+
+Generate invitation links automatically after server creation, but make invitations optional.
+
+Do not send users to external websites to complete basic server creation.
+
+### Server creation testing
+
+Actually create a server.
+
+Confirm:
+- Database record exists.
+- Owner is assigned.
+- Channels are generated.
+- Roles are generated.
+- Server opens.
+- Refreshing does not delete it.
+- Server remains available after logging out and back in.
+
+Fix the root cause if any test fails.
+
+---
+
+# 17. SERVER DISCOVERY MANAGEMENT
+
+Add server discovery controls.
+
+Server owners must be able to decide whether their servers are publicly discoverable.
+
+### Discovery settings
+
+Include:
+
+**Public**
+Server can appear in public discovery.
+
+**Unlisted**
+Server does not appear in public discovery but can be accessed through an invitation.
+
+**Private**
+Server requires an authorised invitation or access permission.
+
+### Remove from discovery
+
+Add a button:
+
+**Remove Server from Discovery**
+
+When selected:
+
+1. Explain what will happen.
+2. Ask for confirmation.
+3. Remove the server from public discovery.
+4. Preserve the server and all its data.
+
+Removing a listing must NOT:
+- Delete the server.
+- Remove members.
+- Delete channels.
+- Change existing permissions.
+- Remove the owner's access.
+
+Allow owners to restore their discovery listing later.
+
+Only authorised server owners or administrators may manage this setting.
+
+### Discovery dashboard
+
+Show:
+- Current visibility.
+- Discovery eligibility.
+- Server icon.
+- Description.
+- Member count.
+- Edit listing.
+- Remove listing.
+- Restore listing.
+
+---
+
+# 18. VOICE CHANNELS AND CALLS
+
+Add real-time voice communication.
+
+Include:
+- Voice channels.
+- Direct voice calls.
+- Group voice calls.
+- Private voice rooms.
+- Join and leave.
+- Microphone mute.
+- Deafen.
+- Speaker controls.
+- Speaking indicators.
+- Connection status.
+- Voice invitations.
+
+Use suitable real-time voice technology.
+
+Explain any unavoidable free hosting or infrastructure limitations.
+
+### Incoming call interface
+
+Redesign the incoming call screen.
+
+Include:
+- Caller profile picture.
+- Caller name.
+- Profile decoration.
+- Smooth caller animation.
+- Attractive background gradients.
+- Accept button.
+- Decline button.
+- Call status.
+- Ringtone selection.
+
+Do not use a blunt text area with one flat colour.
+
+Use layered gradients and subtle visual effects.
+
+### Ringtones
+
+Allow users to:
+- Preview multiple ringtones.
+- Choose their preferred ringtone.
+- Adjust volume.
+- Mute incoming calls.
+- Restore default sounds.
+
+Make settings persist.
+
+---
+
+# 19. ACCOUNT SWITCHER — MULTIPLE LINKED ACCOUNTS
+
+I want to link multiple existing Relay accounts and switch between them using one button.
+
+Create a feature called:
+
+**ACCOUNT SWITCHER**
+
+Place it in the profile menu or account settings.
+
+### Linking accounts
+
+Allow users to:
+- Add another existing account.
+- Verify ownership of the additional account.
+- Link accounts securely.
+- Remove linked accounts.
+- View linked accounts.
+- Set a preferred account.
+- Give accounts convenient local labels.
+
+Do not link accounts automatically just because they use the same device or browser.
+
+Each account must be explicitly verified by its owner.
+
+### Switching accounts
+
+Create a clean account switcher menu.
+
+Example:
+
+ACCOUNT SWITCHER
+
+- Account One — Online.
+- Account Two — Online.
+- + Add Another Account.
+
+When switching accounts:
+- Load the selected user's profile.
+- Load their messages.
+- Load their friends.
+- Load their communities.
+- Load their settings.
+- Load their individual permissions.
+- Update their notifications and status.
+
+Make the switch quick and smooth without forcing repeated password entry on every switch on a trusted device.
+
+### Account separation
+
+Every account keeps its own:
+- Username.
+- Profile picture.
+- Banner.
+- Biography.
+- Messages.
+- Friends.
+- Communities.
+- Badges.
+- Relay Boost customisations.
+- Notifications.
+- Privacy settings.
+- Moderation history.
+- Security settings.
+
+Do not merge account data.
+
+### Security
+
+- Verify new account links.
+- Secure linked sessions.
+- Allow sessions to be revoked.
+- Notify users about newly linked accounts.
+- Allow account unlinking.
+- Protect switching against unauthorised access.
+
+Account switching must never bypass bans, suspensions, or enforcement restrictions.
+
+Each account remains subject to its own permissions.
+
+---
+
+# 20. ACCOUNT SECURITY AND ENTERPRISE PROTECTION
+
+Implement professional security across all account types.
+
+### Normal users
+
+Include:
+- Secure authentication.
+- Email verification.
+- Optional MFA.
+- Login history.
+- Login notifications.
+- Active sessions.
+- Device management.
+- Password changes.
+- Account recovery.
+- Privacy settings.
+- Account deletion.
+- Data export where supported.
+
+### Community owners and administrators
+
+Include:
+- Role-based access control.
+- Staff activity records.
+- Community audit logs.
+- Member management.
+- Invitation controls.
+- Permission management.
+- Moderation history.
+- Community security settings.
+- Protection from unauthorised role changes.
+
+### Moderators
+
+Include:
+- Secure authentication.
+- Optional mandatory MFA.
+- Session management.
+- Permission-controlled dashboards.
+- Protected moderation logs.
+- Login history.
+- Permission change notifications.
+- Session revocation.
+
+### Platform administrators
+
+Include:
+- Global account tools where authorised.
+- Platform moderation.
+- Security event monitoring.
+- Staff management.
+- Permission oversight.
+- Global audit records.
+
+### Platform owner
+
+Include:
+- Mandatory MFA.
+- Strong authentication.
+- Secure owner sessions.
+- Login alerts.
+- Global permission controls.
+- Emergency session revocation.
+- Staff oversight.
+- Security monitoring.
+- Protected administrative actions.
+
+Do not expose secrets, API keys, or owner credentials in frontend code.
+
+---
+
+# 21. STAFF HIERARCHY AND PERMISSIONS
+
+Create separate account authority levels.
+
+1. Normal users.
+2. Community moderators.
+3. Community owners and administrators.
+4. Global Relay moderators.
+5. Platform administrators.
+6. Platform owner.
+
+Community staff and global Relay staff must have separate permissions.
+
+A community administrator must not automatically receive global platform authority.
+
+The platform owner has final authority over global Relay permissions.
+
+### Moderator permissions
+
+Allow the owner to independently control:
+
+- Ban users.
+- Unban users.
+- Suspend accounts.
+- Unsuspend accounts.
+- Kick users.
+- Timeout users.
+- Delete messages.
+- Review reports.
+- Add badges.
+- Remove badges.
+- Manage communities.
+- View logs.
+- Manage moderators.
+- Edit global settings.
+
+Use individual allow/deny controls.
+
+Moderators must not:
+- Grant themselves permissions.
+- Override restrictions.
+- Promote themselves.
+- Alter protected owner permissions.
+- Secretly delete moderation history.
+
+Enforce all permissions on the backend.
+
+---
+
+# 22. ADMINISTRATION AND MODERATION COMMANDS
+
+I want community administrators and authorised moderators to manage communities through commands as well as visual controls.
+
+### Available commands
+
+`/kick @user [reason]`
+
+Removes a member from the server.
+
+`/ban @user [reason] [duration]`
+
+Bans a member from that server.
+
+`/unban @user`
+
+Removes an existing server ban.
+
+`/timeout @user [duration] [reason]`
+
+Temporarily restricts communication.
+
+`/warn @user [reason]`
+
+Issues a warning.
+
+`/purge [number]`
+
+Deletes a specified number of messages where permitted.
+
+`/userinfo @user`
+
+Displays appropriate member information.
+
+`/serverinfo`
+
+Displays server information.
+
+`/slowmode [duration]`
+
+Changes channel slow mode where authorised.
+
+### Command functionality
+
+Include:
+- Autocomplete.
+- Argument suggestions.
+- User mentions.
+- Validation.
+- Permission checks.
+- Confirmation for serious actions.
+- Clear success and error messages.
+- Moderation log entries.
+- Reason recording.
+
+Only allow commands when the relevant permission is granted.
+
+Keep server bans separate from global Relay account suspensions.
+
+A community administrator must not be able to suspend an entire Relay account without specific global authorisation.
+
+---
+
+# 23. SERVER AND PLATFORM BADGE SYSTEM
+
+Create an extensive badge system.
+
+Examples:
+
+- Founder.
+- Developer.
+- Administrator.
+- Moderator.
+- Verified.
+- Early Supporter.
+- Community Leader.
+- Trusted Member.
+- Active Member.
+- Relay Boost.
+
+### Badge features
+
+- Display badges on profiles.
+- Display badges beside usernames.
+- Support multiple badges.
+- Include descriptions.
+- Use distinctive visual designs.
+- Support community-specific badges.
+- Allow permitted moderators to award approved badges.
+- Allow authorised staff to remove badges.
+- Allow the owner to manage official global badges.
+
+Protect sensitive badges, including Founder, Developer, official Administrator, and Verified.
+
+Unauthorised staff must not be able to assign themselves official badges.
+
+---
+
+# 24. MODERATION DASHBOARD
+
+Create a professional moderation dashboard.
+
+### Overview
+
+Show:
+- Registered users.
+- Online users.
+- Total communities.
+- Pending reports.
+- Active bans.
+- Active suspensions.
+- Recent moderation actions.
+- Staff activity.
+
+### User management
+
+Allow authorised staff to:
+- Search accounts.
+- Review relevant user information.
+- View moderation history.
+- Issue warnings.
+- Kick members.
+- Timeout members.
+- Ban and unban users.
+- Suspend accounts where globally authorised.
+
+### Reports
+
+Allow users to report:
+- Accounts.
+- Messages.
+- Harassment.
+- Spam.
+- Inappropriate behaviour.
+- Community rule violations.
+
+Include report categories, assigned moderators, review history, and resolution notes.
+
+### Moderation records
+
+Record:
+- Moderator responsible.
+- User affected.
+- Action.
+- Reason.
+- Date and time.
+- Duration.
+- Related report.
+
+Protect records from unauthorised modification.
+
+### Appeals
+
+Allow users to appeal bans, suspensions, and other significant enforcement actions.
+
+---
+
+# 25. PLATFORM OWNER CONTROL PANEL
+
+Create a separate owner-only dashboard.
+
+The platform owner must have ultimate control over Relay.
+
+Include:
+- Global user management.
+- Moderator management.
+- Staff permissions.
+- Badge management.
+- Global moderation.
+- Security monitoring.
+- System settings.
+- Platform announcements.
+- Audit logs.
+- Staff activity.
+- Account recovery oversight.
+- Platform configuration.
+
+Only the authorised owner can access platform-wide controls.
+
+Use secure backend authorisation rather than simply hiding frontend buttons.
+
+---
+
+# 26. NOTIFICATIONS
+
+Implement notifications for:
+- Direct messages.
+- Group messages.
+- Friend requests.
+- Community mentions.
+- Announcements.
+- Voice invitations.
+- Moderation updates.
+- Relevant account security alerts.
+
+Include:
+- Desktop notifications.
+- Mobile notifications where supported.
+- Notification sounds.
+- Muted conversations.
+- Muted communities.
+- Do Not Disturb.
+- Custom notification preferences.
+
+Allow users to customise notifications.
+
+---
+
+# 27. SEARCH
+
+Create a global search system for:
+
+- Users.
+- Public profiles.
+- Communities.
+- Channels.
+- Messages.
+- Friends.
+
+Include filters, autocomplete, and clear results.
+
+---
+
+# 28. SERVER AND COMMUNITY ADMINISTRATION
+
+Make server administration easy.
+
+Allow owners to:
+- Edit server names.
+- Change icons.
+- Upload banners.
+- Create channels.
+- Delete channels.
+- Rename channels.
+- Create categories.
+- Rearrange channel order.
+- Create roles.
+- Change permissions.
+- Invite members.
+- Remove members.
+- Configure welcome messages.
+- Edit community rules.
+- Manage staff.
+- Manage custom emojis.
+- Manage stickers.
+- Manage soundboard collections.
+- Control discovery visibility.
+
+Use understandable settings pages.
+
+Keep advanced controls available without overwhelming beginners.
+
+---
+
+# 29. DATABASE AND TECHNICAL ARCHITECTURE
+
+Inspect the existing technology stack before making architectural changes.
+
+Maintain the existing database wherever possible.
+
+Ensure proper data structures for:
+
+- Users.
+- Profiles.
+- Profile pictures.
+- Profile banners.
+- Friends.
+- Friend requests.
+- Messages.
+- Conversations.
+- Communities.
+- Channels.
+- Members.
+- Roles.
+- Permissions.
+- Badges.
+- User badges.
+- Reports.
+- Warnings.
+- Bans.
+- Suspensions.
+- Appeals.
+- Moderation logs.
+- Notifications.
+- Media uploads.
+- GIF metadata.
+- Stickers.
+- Emoji collections.
+- Soundboard assets.
+- Voice sessions.
+- Account verification.
+- Password recovery.
+- Security events.
+- User sessions.
+- Linked accounts.
+- Discovery listings.
+
+Separate global platform permissions from community-specific permissions.
+
+Use safe database migrations.
+
+Never delete existing user data when changing database structures.
+
+---
+
+# 30. FREE TECHNOLOGY AND HOSTING REQUIREMENTS
+
+My budget is strictly FREE ONLY.
+
+Prioritise:
+- Free and open-source technologies.
+- Suitable free hosting tiers.
+- Free database tiers.
+- Free authentication options.
+- Free email options where practical.
+- Properly licensed media assets.
+- Efficient media storage.
+- Free developer APIs where available.
+
+Before changing the architecture, explain:
+
+1. The existing stack.
+2. The recommended improvements.
+3. The database changes required.
+4. Storage requirements.
+5. Authentication requirements.
+6. Real-time messaging requirements.
+7. Voice infrastructure.
+8. Email delivery.
+9. GIF provider.
+10. Hosting and deployment.
+
+Clearly explain free-tier limits.
+
+Do not quietly introduce paid APIs or services.
+
+If something genuinely requires an external service, explain why and how to configure it securely.
+
+Keep API keys and environment variables private.
+
+---
+
+# 31. SECURITY AND PRIVACY PROTOCOLS
+
+Implement professional application security.
+
+Include:
+- HTTPS.
+- Secure password hashing.
+- Secure session cookies.
+- CSRF protection where applicable.
+- XSS protection.
+- SQL injection prevention.
+- Input validation.
+- Output encoding.
+- Rate limiting.
+- Brute-force protection.
+- Secure file validation.
+- Database access restrictions.
+- Secret management.
+- Permission validation.
+- Protection against privilege escalation.
+- Session revocation.
+- Audit logging.
+- Backup and recovery.
+- Dependency vulnerability monitoring.
+
+Use established security libraries.
+
+Never invent your own cryptographic systems.
+
+Users should have:
+- Profile visibility controls.
+- Direct message controls.
+- Friend request controls.
+- Online status visibility.
+- Blocking.
+- Data export where supported.
+- Account deletion.
+
+Collect only the information necessary for Relay to function.
+
+---
+
+# 32. EXTREME SMOOTHNESS AND PERFORMANCE OVERHAUL
+
+I want Relay to feel extremely smooth, responsive, and polished.
+
+Improve the entire app.
+
+### Animations
+
+Add:
+- Smooth page transitions.
+- Sidebar animations.
+- Fluid dropdowns.
+- Smooth profile previews.
+- Animated modals.
+- Smooth server switching.
+- Smooth account switching.
+- Chat scrolling.
+- Button interactions.
+- Notification animations.
+- Loading transitions.
+
+Avoid unnecessary animations that slow down the application.
+
+### Performance
+
+Improve:
+- Initial loading.
+- Message delivery.
+- Real-time updates.
+- Profile image loading.
+- GIF loading.
+- Sticker loading.
+- Server switching.
+- Account switching.
+- Voice connections.
+- Database requests.
+- Long conversation histories.
+
+Use:
+- Lazy loading.
+- Image optimisation.
+- Caching where appropriate.
+- Efficient database queries.
+- Pagination.
+- Optimistic updates with error recovery.
+- Skeleton loading.
+- Efficient real-time subscriptions.
+
+### Accessibility and responsiveness
+
+Support:
+- Windows.
+- macOS.
+- Linux.
+- Android.
+- iOS.
+- Tablets.
+- Desktop browsers.
+- Mobile browsers.
+
+Make the interface responsive and intuitive.
+
+Add reduced-motion preferences.
+
+Do not sacrifice functionality or reliability for visual effects.
+
+---
+
+# 33. REQUIRED TESTING
+
+Do not claim features work just because they look completed.
+
+Actually test them.
+
+### Profile
+- Upload profile picture.
+- Upload banner.
+- Test image formats.
+- Crop and reposition.
+- Save.
+- Refresh.
+- Log out.
+- Log in.
+- Verify images persist.
+
+### Profile previews
+- Open a conversation.
+- Click a user's profile.
+- Read their biography.
+- View their banner and badges.
+- Close the preview.
+- Continue chatting without losing the conversation.
+
+### GIFs
+- Search for a GIF.
+- Preview it.
+- Send an animated GIF.
+- Confirm the recipient can see it.
+- Test GIFs in community channels.
+
+### Stickers and emojis
+- Search stickers.
+- Send animated stickers.
+- Search emojis.
+- Choose skin tones.
+- Use reactions.
+- Test custom community emojis.
+
+### Soundboard
+- Preview sounds.
+- Play and stop sounds.
+- Adjust volume.
+- Test voice-channel playback.
+- Test user permissions.
+
+### Server creation
+- Create a server using the interface.
+- Do not enter an external URL.
+- Upload an icon.
+- Generate channels.
+- Check owner assignment.
+- Check database records.
+- Open the server.
+- Refresh.
+- Log out and log back in.
+- Confirm the server remains available.
+
+### Discovery
+- Remove a server from discovery.
+- Confirm it disappears from public listings.
+- Confirm members retain access.
+- Restore the listing.
+
+### Account switching
+- Link two existing accounts.
+- Verify ownership.
+- Switch between accounts.
+- Confirm separate profiles.
+- Confirm separate messages.
+- Confirm separate communities.
+- Unlink an account.
+- Test session security.
+
+### Moderation
+- Test kick.
+- Test ban.
+- Test unban.
+- Test timeout.
+- Test warning.
+- Test permission restrictions.
+- Confirm moderation logs.
+
+### Authentication
+- Register.
+- Verify through an email link.
+- Attempt login without verification.
+- Test password recovery.
+- Test expired links.
+- Test reused links.
+
+### Security
+- Test normal user permissions.
+- Test community administrator permissions.
+- Test moderator permissions.
+- Test global administrator permissions.
+- Test owner permissions.
+- Attempt unauthorised actions.
+- Confirm backend security rejects them.
+
+---
+
+# 34. DEVELOPMENT ORDER
+
+Work in this exact order.
+
+**STAGE 1 — FOUNDATION AND EXISTING BUG FIXES**
+
+Inspect the current project, identify broken functionality, and fix server creation and image uploads.
+
+**STAGE 2 — AUTHENTICATION AND SECURITY**
+
+Fix email verification, password recovery, sessions, and permissions.
+
+**STAGE 3 — PROFILES AND RELAY BOOST**
+
+Complete profile uploads, banners, avatar decorations, themes, visuals, and live preview.
+
+**STAGE 4 — COMMUNICATION**
+
+Complete friends, direct messaging, group chats, and profile previews inside conversations.
+
+**STAGE 5 — MEDIA FEATURES**
+
+Implement GIF search, animated stickers, complete emoji support, and soundboard.
+
+**STAGE 6 — COMMUNITIES**
+
+Complete server creation, templates, channels, roles, invitations, and discovery settings.
+
+**STAGE 7 — MODERATION AND ADMINISTRATION**
+
+Implement moderation commands, badges, staff permissions, dashboards, and owner controls.
+
+**STAGE 8 — ACCOUNT SWITCHER**
+
+Implement securely linked accounts and one-button switching.
+
+**STAGE 9 — VOICE AND CALLING**
+
+Complete voice channels, calls, ringtones, and soundboard integration.
+
+**STAGE 10 — PERFORMANCE AND DEPLOYMENT**
+
+Optimise, test, secure, and prepare the application for deployment.
+
+Do not move past a broken critical feature simply to add more features.
+
+---
+
+# 35. CRITICAL DEVELOPMENT RULES
+
+1. Do not start a new project.
+2. Do not remove existing working features.
+3. Do not delete user data.
+4. Do not create fake buttons.
+5. Do not use static previews as replacements for working features.
+6. Do not require users to paste URLs for profile images or server icons.
+7. Do not require external websites for basic server creation.
+8. Do not use discontinued APIs.
+9. Do not expose API secrets.
+10. Do not trust frontend-only permission checks.
+11. Do not allow moderators to override owner restrictions.
+12. Do not merge linked account data.
+13. Do not let account switching bypass enforcement.
+14. Do not claim features work without testing.
+15. Keep the existing project's design identity.
+16. Maintain compatibility with existing accounts and records.
+17. Explain necessary external setup and free-tier limitations.
+18. Fix the underlying cause of existing bugs rather than hiding them.
+
+Before modifying the existing project, inspect its current files, database, integrations, and functionality.
+
+Keep track of completed stages and do not silently skip unfinished requirements.
+
+If a requirement cannot be implemented because of a genuine technical or provider limitation, explain the exact limitation and provide the closest working alternative.
+
+---
+
+# FINAL VISION — RELAY
+
+Relay must become a complete international communication ecosystem.
+
+It should combine:
+
+- Discord-inspired communication.
+- Free Nitro-inspired customisation.
+- Beautiful and customisable profiles.
+- Custom banners and avatar decorations.
+- Real-time messaging.
+- Profile previews inside conversations.
+- Searchable animated GIFs.
+- Animated stickers.
+- A comprehensive emoji library.
+- A proper soundboard.
+- Voice calls and channels.
+- Server creation and management.
+- Server discovery controls.
+- Advanced moderation commands.
+- Custom badges.
+- Individual staff permissions.
+- Platform owner controls.
+- Secure authentication.
+- Email-based recovery.
+- Enterprise-grade security.
+- Linked multiple accounts.
+- One-button account switching.
+- Extremely smooth navigation.
+
+**PROJECT NAME: RELAY**
+
+**BRAND IDENTITY:** Futuristic, modern, minimal, dark, colourful, smooth, and welcoming.
+
+**BUSINESS MODEL:** Free communication and free personalisation.
+
+**PRIMARY GOAL:** A genuinely functional, secure, international application that people can use every day.
+
+Start by inspecting the EXISTING RELAY PROJECT and presenting your technical findings. Then fix the highest-priority existing bugs and implement the stages progressively.
+
+DO NOT JUST DESIGN RELAY.
+
+BUILD IT. FIX IT. TEST IT. MAKE IT WORK.
