@@ -10,6 +10,7 @@ import {
   requireOwner,
   sha256,
 } from '../auth.ts';
+import { getEmailProviderStatus, sendTestEmail } from '../mailer.ts';
 import { realtimeHub } from '../ws.ts';
 
 const router = Router();
@@ -42,7 +43,15 @@ router.get('/owner/overview', requireAuth, requireOwner, (_req, res) => {
     SELECT * FROM account_recovery_requests ORDER BY status = 'pending' DESC, id DESC LIMIT 50
   `).all();
 
-  res.json({ users: allUsers, badges, communities, settings, logs, recoveryRequests });
+  res.json({
+    users: allUsers,
+    badges,
+    communities,
+    settings,
+    logs,
+    recoveryRequests,
+    emailStatus: getEmailProviderStatus(),
+  });
 });
 
 // Promote a user to Moderator or Demote back to normal user
@@ -86,6 +95,7 @@ router.post('/owner/staff/:userId/role', requireAuth, requireOwner, (req: Authen
   })();
 
   realtimeHub.sendToUser(targetId, 'enforcement:updated', { type: 'role_changed', role });
+  realtimeHub.broadcastUserProfileUpdate(targetId);
   res.json({ user: hydratePublicUser(targetId, realtimeHub.getOnlineUserIds()) });
 });
 
@@ -287,6 +297,55 @@ router.post('/owner/recovery-requests/:id/resolve', requireAuth, requireOwner, (
     reason: `Resolved account recovery request #${reqId} for ${rec.identifier}`,
   });
   res.json({ ok: true, resetLink });
+});
+
+router.post('/owner/test-email', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
+  const targetEmail = typeof req.body?.to === 'string' && req.body.to.trim()
+    ? req.body.to.trim().toLowerCase()
+    : req.authUser!.email;
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(targetEmail)) {
+    return res.status(400).json({ error: 'Valid recipient email address is required.' });
+  }
+  const status = getEmailProviderStatus();
+  if (!status.configured) {
+    return res.status(400).json({
+      error: 'No external email provider configured. Set SMTP_HOST/SMTP_USER/SMTP_PASS or RESEND_API_KEY in environment secrets.',
+      emailStatus: status,
+    });
+  }
+  const result = await sendTestEmail(targetEmail);
+  if (!result.deliveredExternally) {
+    return res.status(502).json({
+      error: result.error || 'Email provider failed to deliver the test email.',
+      provider: result.provider,
+    });
+  }
+  res.json({ ok: true, provider: result.provider, to: targetEmail });
+});
+
+router.post('/owner/users/:userId/verify-email', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
+  const targetId = Number(req.params.userId);
+  if (!Number.isFinite(targetId)) {
+    return res.status(400).json({ error: 'Invalid user ID.' });
+  }
+  const target = db.prepare(`SELECT id, username, email, email_verified FROM users WHERE id = ?`).get(targetId) as
+    | { id: number; username: string; email: string; email_verified: number }
+    | undefined;
+  if (!target) {
+    return res.status(404).json({ error: 'User not found.' });
+  }
+  db.transaction(() => {
+    db.prepare(`UPDATE users SET email_verified = 1, email_verify_token = NULL WHERE id = ?`).run(targetId);
+    db.prepare(`UPDATE email_verification_tokens SET used_at = datetime('now') WHERE user_id = ? AND used_at IS NULL`).run(targetId);
+    logModAction({
+      moderatorId: req.authUser!.id,
+      targetUserId: targetId,
+      action: 'owner_verify_email',
+      reason: `Platform Owner manually marked @${target.username} (${target.email}) as email-verified`,
+    });
+  })();
+  realtimeHub.sendToUser(targetId, 'enforcement:updated', { type: 'email_verified' });
+  res.json({ ok: true, user: hydratePublicUser(targetId, realtimeHub.getOnlineUserIds()) });
 });
 
 export default router;

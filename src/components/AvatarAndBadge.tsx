@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Award,
   BadgeCheck,
@@ -7,9 +7,11 @@ import {
   Crown,
   Flag,
   MessageSquare,
+  Settings,
   Shield,
   ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   UserMinus,
   UserPlus,
@@ -17,7 +19,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import type { Badge, ProfileThemeConfig, PublicUser } from '../types';
+import type { Badge, ProfileThemeConfig, PublicUser, ReportButtonConfig } from '../types';
 
 export const PRESENCE_COLORS: Record<string, string> = {
   online: 'bg-emerald-500',
@@ -119,6 +121,10 @@ export function RelayAvatar({
   showDecoration?: boolean;
 }) {
   const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [user.profile?.avatar_url]);
 
   const dims: Record<string, string> = {
     xs: 'w-6 h-6 text-[10px]',
@@ -274,6 +280,7 @@ export function BadgeGlyph({ iconKey, className = 'w-3.5 h-3.5' }: { iconKey: st
 export function BadgeStrip({ badges, max = 4 }: { badges: Badge[]; max?: number }) {
   if (!badges || badges.length === 0) return null;
   const shown = badges.slice(0, max);
+  const remaining = badges.slice(max);
   return (
     <span className="inline-flex items-center gap-1 align-middle">
       {shown.map((b) => (
@@ -286,6 +293,14 @@ export function BadgeStrip({ badges, max = 4 }: { badges: Badge[]; max?: number 
           <BadgeGlyph iconKey={b.icon_key} className="w-3 h-3" />
         </span>
       ))}
+      {remaining.length > 0 && (
+        <span
+          title={remaining.map((b) => b.name).join(', ')}
+          className="inline-flex items-center justify-center rounded px-1 py-0.5 border border-white/10 bg-white/[0.05] font-mono text-[10px] leading-none text-slate-300"
+        >
+          +{remaining.length}
+        </span>
+      )}
     </span>
   );
 }
@@ -299,17 +314,69 @@ function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
+export function ReportActionButton({
+  config,
+  onClick,
+  compact = false,
+}: {
+  config?: ReportButtonConfig;
+  onClick?: () => void;
+  compact?: boolean;
+}) {
+  const variant = config?.variant || 'outlined';
+  const color = config?.color && /^#[0-9a-fA-F]{6}$/.test(config.color) ? config.color : '#EF4444';
+  const label = (config?.label || '').trim() || 'Report Account';
+  const showIcon = config?.showIcon !== false;
+
+  const style: React.CSSProperties =
+    variant === 'solid'
+      ? { backgroundColor: color, borderColor: color, color: '#FFFFFF' }
+      : variant === 'soft'
+      ? { backgroundColor: hexToRgba(color, 0.18), borderColor: hexToRgba(color, 0.45), color }
+      : variant === 'minimal'
+      ? { color }
+      : { backgroundColor: hexToRgba(color, 0.08), borderColor: hexToRgba(color, 0.5), color };
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      style={style}
+      className={`inline-flex items-center gap-1.5 font-medium transition-all whitespace-nowrap shrink-0 ${
+        variant === 'minimal'
+          ? 'px-1.5 py-1 text-xs hover:opacity-85'
+          : compact
+          ? 'rounded-lg border px-2.5 py-1.5 text-xs hover:brightness-110'
+          : 'rounded-lg border px-3 py-1.5 text-xs hover:brightness-110'
+      }`}
+    >
+      {showIcon && <Flag className="w-3.5 h-3.5 shrink-0" />}
+      <span>{label}</span>
+    </button>
+  );
+}
+
 export function ProfileCardSurface({
   user,
   topRightAction,
   actionsRow,
+  scrollableBody = false,
+  footerContent,
   children,
 }: {
   user: PublicUser;
   topRightAction?: React.ReactNode;
   actionsRow?: React.ReactNode;
+  scrollableBody?: boolean;
+  footerContent?: React.ReactNode;
   children?: React.ReactNode;
 }) {
+  const [bannerError, setBannerError] = useState(false);
+
+  useEffect(() => {
+    setBannerError(false);
+  }, [user.profile?.banner_url]);
+
   const theme = PROFILE_THEMES[user.profile?.profile_theme || 'obsidian'] || PROFILE_THEMES.obsidian;
   const tc: ProfileThemeConfig = user.profile?.theme_config || {};
   const animate = user.profile?.animations_enabled !== 0;
@@ -422,11 +489,12 @@ export function ProfileCardSurface({
 
       {/* Banner */}
       <div className={`relative w-full bg-slate-900 overflow-hidden ${layout === 'compact' ? 'h-20' : 'h-28'}`}>
-        {user.profile?.banner_url ? (
+        {user.profile?.banner_url && !bannerError ? (
           <img
             src={user.profile.banner_url}
             alt="Profile banner"
             referrerPolicy="no-referrer"
+            onError={() => setBannerError(true)}
             className="h-full w-full object-cover"
           />
         ) : (
@@ -492,11 +560,25 @@ export function ProfileCardSurface({
           )}
         </div>
 
-        {children}
+        {children && (
+          <div className={scrollableBody ? 'mt-3 max-h-[38vh] overflow-y-auto pr-1' : ''}>
+            {children}
+          </div>
+        )}
+
+        {footerContent}
       </div>
     </div>
   );
 }
+
+const REPORT_COLOR_PRESETS = [
+  { label: 'Crimson', hex: '#EF4444' },
+  { label: 'Rose', hex: '#F43F5E' },
+  { label: 'Amber', hex: '#F59E0B' },
+  { label: 'Cobalt', hex: '#3B82F6' },
+  { label: 'Slate', hex: '#94A3B8' },
+];
 
 export function UserProfileModal({
   user,
@@ -512,6 +594,10 @@ export function UserProfileModal({
   onReport,
   canModerate,
   onOpenModUser,
+  onEditLook,
+  onEditProfile,
+  reportButtonConfig,
+  onSaveReportButtonConfig,
 }: {
   user: PublicUser;
   currentUserId: number;
@@ -526,14 +612,67 @@ export function UserProfileModal({
   onReport: (userId: number) => void;
   canModerate: boolean;
   onOpenModUser?: (userId: number) => void;
+  onEditLook?: () => void;
+  onEditProfile?: () => void;
+  reportButtonConfig?: ReportButtonConfig;
+  onSaveReportButtonConfig?: (cfg: ReportButtonConfig) => Promise<void>;
 }) {
   const isSelf = user.id === currentUserId;
+  const [selectedBadgeId, setSelectedBadgeId] = useState<number | null>(null);
+  const [showAllBadgesModal, setShowAllBadgesModal] = useState(false);
+  const [customizingReport, setCustomizingReport] = useState(false);
+  const [savingReportCfg, setSavingReportCfg] = useState(false);
+  const [draftReportCfg, setDraftReportCfg] = useState<ReportButtonConfig>({
+    variant: reportButtonConfig?.variant || 'outlined',
+    color: reportButtonConfig?.color || '#EF4444',
+    label: reportButtonConfig?.label || 'Report Account',
+    placement: reportButtonConfig?.placement || 'footer',
+    showIcon: reportButtonConfig?.showIcon !== false,
+  });
+
+  useEffect(() => {
+    setSelectedBadgeId(null);
+    setShowAllBadgesModal(false);
+  }, [user.id]);
+
+  useEffect(() => {
+    setDraftReportCfg({
+      variant: reportButtonConfig?.variant || 'outlined',
+      color: reportButtonConfig?.color || '#EF4444',
+      label: reportButtonConfig?.label || 'Report Account',
+      placement: reportButtonConfig?.placement || 'footer',
+      showIcon: reportButtonConfig?.showIcon !== false,
+    });
+  }, [reportButtonConfig]);
+
+  const activeReportCfg = customizingReport ? draftReportCfg : (reportButtonConfig || draftReportCfg);
+  const placement = activeReportCfg.placement || 'footer';
+  const badges = user.badges || [];
+  const activeBadge = badges.find((b) => b.id === selectedBadgeId) || null;
+
+  const handleSaveReportStyle = async () => {
+    if (!onSaveReportButtonConfig) return;
+    setSavingReportCfg(true);
+    try {
+      await onSaveReportButtonConfig({
+        variant: draftReportCfg.variant || 'outlined',
+        color: draftReportCfg.color || '#EF4444',
+        label: (draftReportCfg.label || '').trim() || 'Report Account',
+        placement: draftReportCfg.placement || 'footer',
+        showIcon: draftReportCfg.showIcon !== false,
+      });
+      setCustomizingReport(false);
+    } finally {
+      setSavingReportCfg(false);
+    }
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" onClick={onClose}>
-      <div className="w-full max-w-md" onClick={(e) => e.stopPropagation()}>
+      <div className="w-full max-w-md max-h-[92vh]" onClick={(e) => e.stopPropagation()}>
         <ProfileCardSurface
           user={user}
+          scrollableBody
           topRightAction={
             <button
               onClick={onClose}
@@ -545,7 +684,7 @@ export function UserProfileModal({
           }
           actionsRow={
             !isSelf ? (
-              <div className="flex items-center gap-2 pt-2">
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
                 <button
                   onClick={() => onStartDm(user.id)}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-blue-500 transition-colors whitespace-nowrap shrink-0"
@@ -570,72 +709,275 @@ export function UserProfileModal({
                     <UserPlus className="w-4 h-4" />
                   </button>
                 )}
+                {(placement === 'header' || placement === 'both') && (
+                  <ReportActionButton config={activeReportCfg} onClick={() => onReport(user.id)} compact />
+                )}
+              </div>
+            ) : (onEditLook || onEditProfile) ? (
+              <div className="flex items-center gap-2 pt-2">
+                {onEditLook && (
+                  <button
+                    onClick={onEditLook}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-500 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Customize Look
+                  </button>
+                )}
+                {onEditProfile && (
+                  <button
+                    onClick={onEditProfile}
+                    title="Account Settings"
+                    className="rounded-lg border border-white/10 bg-white/5 p-1.5 text-slate-300 hover:bg-white/10 transition-colors"
+                  >
+                    <Settings className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+            ) : undefined
+          }
+          footerContent={
+            !isSelf ? (
+              <div className="mt-4 border-t border-white/10 pt-3.5 space-y-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-3">
+                    <button
+                      onClick={() => onToggleBlock(user.id, !isBlocked)}
+                      className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 text-slate-200 hover:border-amber-400/40 hover:text-amber-300 transition-colors"
+                    >
+                      {isBlocked ? 'Unblock User' : 'Block User'}
+                    </button>
+                    {canModerate && onOpenModUser && user.role !== 'owner' && (
+                      <button
+                        onClick={() => onOpenModUser(user.id)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-blue-500/30 bg-blue-500/10 px-2.5 py-1.5 text-blue-300 hover:bg-blue-500/20 transition-colors"
+                      >
+                        <ShieldAlert className="w-3.5 h-3.5" />
+                        Moderate
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    {(placement === 'footer' || placement === 'both') && (
+                      <ReportActionButton config={activeReportCfg} onClick={() => onReport(user.id)} />
+                    )}
+                    {onSaveReportButtonConfig && (
+                      <button
+                        type="button"
+                        onClick={() => setCustomizingReport((v) => !v)}
+                        title="Customise Report Button"
+                        className={`rounded-lg border p-1.5 transition-colors ${
+                          customizingReport
+                            ? 'border-blue-500/50 bg-blue-600/20 text-blue-200'
+                            : 'border-white/10 bg-white/5 text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        <SlidersHorizontal className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {customizingReport && onSaveReportButtonConfig && (
+                  <div className="rounded-xl border border-white/10 bg-black/40 p-3 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-white">Customise Report Button</span>
+                      <ReportActionButton config={draftReportCfg} compact />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[10px] text-slate-400 mb-1">Style</label>
+                        <select
+                          value={draftReportCfg.variant || 'outlined'}
+                          onChange={(e) => setDraftReportCfg({ ...draftReportCfg, variant: e.target.value as any })}
+                          className="w-full rounded-lg border border-white/10 bg-[#090B10] px-2 py-1.5 text-[11px] text-white"
+                        >
+                          <option value="outlined">Outlined</option>
+                          <option value="soft">Soft Tint</option>
+                          <option value="solid">Solid Fill</option>
+                          <option value="minimal">Minimal</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[10px] text-slate-400 mb-1">Position</label>
+                        <select
+                          value={draftReportCfg.placement || 'footer'}
+                          onChange={(e) => setDraftReportCfg({ ...draftReportCfg, placement: e.target.value as any })}
+                          className="w-full rounded-lg border border-white/10 bg-[#090B10] px-2 py-1.5 text-[11px] text-white"
+                        >
+                          <option value="footer">Bottom Bar (Always Visible)</option>
+                          <option value="header">Top Actions Row</option>
+                          <option value="both">Both Top & Bottom</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 items-end">
+                      <div>
+                        <label className="block text-[10px] text-slate-400 mb-1">Button Label</label>
+                        <input
+                          type="text"
+                          maxLength={24}
+                          value={draftReportCfg.label ?? 'Report Account'}
+                          onChange={(e) => setDraftReportCfg({ ...draftReportCfg, label: e.target.value })}
+                          placeholder="Report Account"
+                          className="w-full rounded-lg border border-white/10 bg-[#090B10] px-2 py-1.5 text-[11px] text-white"
+                        />
+                      </div>
+                      <label className="flex items-center justify-between rounded-lg border border-white/10 bg-[#090B10] px-2.5 py-1.5 text-[11px] text-slate-200 cursor-pointer">
+                        <span>Show Flag Icon</span>
+                        <input
+                          type="checkbox"
+                          checked={draftReportCfg.showIcon !== false}
+                          onChange={(e) => setDraftReportCfg({ ...draftReportCfg, showIcon: e.target.checked })}
+                          className="accent-blue-500"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                      <div className="flex items-center gap-1.5">
+                        {REPORT_COLOR_PRESETS.map((c) => (
+                          <button
+                            key={c.hex}
+                            type="button"
+                            onClick={() => setDraftReportCfg({ ...draftReportCfg, color: c.hex })}
+                            title={c.label}
+                            className={`h-5 w-5 rounded-full border transition-transform ${
+                              (draftReportCfg.color || '#EF4444').toLowerCase() === c.hex.toLowerCase()
+                                ? 'border-white scale-110'
+                                : 'border-white/20 opacity-80 hover:opacity-100'
+                            }`}
+                            style={{ backgroundColor: c.hex }}
+                          />
+                        ))}
+                        <input
+                          type="color"
+                          value={draftReportCfg.color || '#EF4444'}
+                          onChange={(e) => setDraftReportCfg({ ...draftReportCfg, color: e.target.value })}
+                          title="Custom colour"
+                          className="h-5 w-6 rounded border border-white/10 bg-transparent cursor-pointer"
+                        />
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setCustomizingReport(false)}
+                          className="rounded-md border border-white/10 px-2.5 py-1 text-[11px] text-slate-300 hover:bg-white/10"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          disabled={savingReportCfg}
+                          onClick={handleSaveReportStyle}
+                          className="rounded-md bg-blue-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-blue-500 disabled:opacity-50"
+                        >
+                          {savingReportCfg ? 'Saving...' : 'Save Style'}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
             ) : undefined
           }
         >
           {user.profile?.bio && (
-            <div className="mt-4 border-t border-white/10 pt-4">
+            <div className="border-t border-white/10 pt-3">
               <p className="text-xs font-medium opacity-70 mb-1">About</p>
               <p className="text-sm leading-relaxed whitespace-pre-wrap opacity-90">{user.profile.bio}</p>
             </div>
           )}
 
-          {user.badges && user.badges.length > 0 && (
-            <div className="mt-4 border-t border-white/10 pt-4">
-              <p className="text-xs font-medium opacity-70 mb-2">Badges</p>
-              <div className="grid grid-cols-1 gap-1.5">
-                {user.badges.map((b) => (
-                  <div key={b.id} className="flex items-center gap-2.5 text-xs">
-                    <span className="inline-flex items-center justify-center rounded p-1 bg-white/5" style={{ color: b.color }}>
-                      <BadgeGlyph iconKey={b.icon_key} className="w-3.5 h-3.5" />
-                    </span>
-                    <span className="font-medium">{b.name}</span>
-                    <span aria-hidden="true" className="opacity-40">—</span>
-                    <span className="opacity-75 truncate">{b.description}</span>
-                  </div>
-                ))}
+          {badges.length > 0 && (
+            <div className="border-t border-white/10 pt-3">
+              <div className="flex items-center justify-between mb-2">
+                <p className="text-xs font-medium opacity-75">
+                  Badges <span className="font-mono opacity-70">({badges.length})</span>
+                </p>
+                {badges.length > 4 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllBadgesModal((v) => !v)}
+                    className="text-[11px] text-blue-400 hover:underline"
+                  >
+                    {showAllBadgesModal ? 'Compact grid' : 'View details'}
+                  </button>
+                )}
               </div>
+
+              {showAllBadgesModal ? (
+                <div className="grid grid-cols-1 gap-1.5">
+                  {badges.map((b) => (
+                    <div
+                      key={b.id}
+                      className="flex items-center gap-2.5 rounded-lg border border-white/10 bg-black/25 px-2.5 py-1.5 text-xs"
+                    >
+                      <span
+                        className="inline-flex items-center justify-center rounded p-1 shrink-0"
+                        style={{ color: b.color, backgroundColor: hexToRgba(b.color, 0.14) }}
+                      >
+                        <BadgeGlyph iconKey={b.icon_key} className="w-3.5 h-3.5" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="font-medium leading-tight">{b.name}</div>
+                        <div className="text-[11px] opacity-75 truncate">{b.description}</div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {badges.map((b) => {
+                      const selected = selectedBadgeId === b.id;
+                      return (
+                        <button
+                          key={b.id}
+                          type="button"
+                          onClick={() => setSelectedBadgeId(selected ? null : b.id)}
+                          title={`${b.name}: ${b.description}`}
+                          style={{
+                            borderColor: selected ? b.color : hexToRgba(b.color, 0.3),
+                            backgroundColor: selected ? hexToRgba(b.color, 0.16) : hexToRgba(b.color, 0.07),
+                          }}
+                          className="flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs transition-colors hover:brightness-110 min-w-0"
+                        >
+                          <span className="shrink-0" style={{ color: b.color }}>
+                            <BadgeGlyph iconKey={b.icon_key} className="w-3.5 h-3.5" />
+                          </span>
+                          <span className="font-medium truncate">{b.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {activeBadge && (
+                    <div className="mt-2 rounded-lg border border-white/10 bg-black/30 px-2.5 py-2 text-[11px] leading-relaxed">
+                      <span className="font-semibold" style={{ color: activeBadge.color }}>
+                        {activeBadge.name}:
+                      </span>{' '}
+                      <span className="opacity-85">{activeBadge.description}</span>
+                    </div>
+                  )}
+                </>
+              )}
             </div>
           )}
 
           {mutualCommunities.length > 0 && !isSelf && (
-            <div className="mt-4 border-t border-white/10 pt-4">
+            <div className="border-t border-white/10 pt-3">
               <p className="text-xs font-medium opacity-70 mb-1.5">Mutual Communities</p>
-              <div className="flex flex-wrap gap-2 text-xs opacity-90">
+              <div className="flex flex-wrap gap-1.5 text-xs opacity-90">
                 {mutualCommunities.map((c) => (
-                  <span key={c.id}>{c.name}</span>
+                  <span key={c.id} className="rounded-md border border-white/10 bg-white/5 px-2 py-0.5 text-[11px]">
+                    {c.name}
+                  </span>
                 ))}
               </div>
-            </div>
-          )}
-
-          {!isSelf && (
-            <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-4 text-xs">
-              <div className="flex items-center gap-3">
-                <button
-                  onClick={() => onToggleBlock(user.id, !isBlocked)}
-                  className="opacity-75 hover:opacity-100 hover:text-amber-400 transition-colors"
-                >
-                  {isBlocked ? 'Unblock User' : 'Block User'}
-                </button>
-                <button
-                  onClick={() => onReport(user.id)}
-                  className="inline-flex items-center gap-1 opacity-75 hover:opacity-100 hover:text-red-400 transition-colors"
-                >
-                  <Flag className="w-3 h-3" />
-                  Report Account
-                </button>
-              </div>
-              {canModerate && onOpenModUser && user.role !== 'owner' && (
-                <button
-                  onClick={() => onOpenModUser(user.id)}
-                  className="inline-flex items-center gap-1 text-blue-400 hover:text-blue-300 transition-colors"
-                >
-                  <ShieldAlert className="w-3.5 h-3.5" />
-                  Moderate
-                </button>
-              )}
             </div>
           )}
         </ProfileCardSurface>

@@ -19,6 +19,7 @@ import {
 } from '../auth.ts';
 import {
   getAppBaseUrl,
+  getEmailProviderStatus,
   isEmailProviderConfigured,
   sendPasswordResetEmail,
   sendVerificationEmail,
@@ -51,22 +52,20 @@ async function issueEmailVerification(userId: number, username: string, email: s
   const rawToken = generateToken(24);
   const tokenHash = sha256(rawToken);
   const shortCode = generateToken(4).toUpperCase();
+  const shortCodeHash = sha256(shortCode);
   const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
 
   db.prepare(`UPDATE email_verification_tokens SET used_at = datetime('now') WHERE user_id = ? AND used_at IS NULL`).run(userId);
   db.prepare(`
     INSERT INTO email_verification_tokens (user_id, email, token_hash, short_code, expires_at)
     VALUES (?, ?, ?, ?, ?)
-  `).run(userId, email, tokenHash, shortCode, expiresAt);
-  db.prepare(`UPDATE users SET email_verify_token = ? WHERE id = ?`).run(shortCode, userId);
+  `).run(userId, email, tokenHash, shortCodeHash, expiresAt);
+  db.prepare(`UPDATE users SET email_verify_token = NULL WHERE id = ?`).run(userId);
 
   const verifyUrl = `${getAppBaseUrl(getReqOrigin(req))}/verify-email?token=${rawToken}`;
   const delivery = await sendVerificationEmail({ to: email, username, verifyUrl, shortCode });
 
   return {
-    rawToken,
-    shortCode,
-    verifyUrl,
     deliveredExternally: delivery.deliveredExternally,
     deliveryProvider: delivery.provider,
     deliveryError: delivery.error,
@@ -254,9 +253,9 @@ router.post('/signup', async (req, res) => {
     token,
     user,
     recoveryCode,
-    emailVerificationCode: ver.deliveredExternally ? undefined : ver.shortCode,
-    emailVerificationUrl: ver.deliveredExternally ? undefined : ver.verifyUrl,
     deliveredExternally: ver.deliveredExternally,
+    deliveryError: ver.deliveredExternally ? undefined : ver.deliveryError,
+    emailProvider: ver.deliveryProvider,
     emailProviderConfigured: isEmailProviderConfigured(),
   });
 });
@@ -319,7 +318,12 @@ router.post('/login', (req, res) => {
   setSessionCookie(req, res, token, ttlMs);
   recordSecurityEvent(row.id, 'login_success', req, `Signed in (${summarizeUserAgent(req.headers['user-agent'] as string | undefined)})`);
   const user = hydrateAuthUser(row.id, realtimeHub.getOnlineUserIds());
-  res.json({ token, user });
+  res.json({
+    token,
+    user,
+    emailProviderConfigured: isEmailProviderConfigured(),
+    emailProvider: getEmailProviderStatus().provider,
+  });
 });
 
 router.post('/logout', requireAuth, (req: AuthenticatedRequest, res) => {
@@ -333,6 +337,10 @@ router.post('/logout', requireAuth, (req: AuthenticatedRequest, res) => {
 
 // Verification via signed link token (works with or without an active session)
 router.post('/verify-email-link', (req, res) => {
+  const ip = req.ip || 'unknown';
+  if (!checkRateLimit(`verifylink:${ip}`, 15, 5 * 60_000)) {
+    return res.status(429).json({ error: 'Too many verification attempts. Please wait a few minutes.' });
+  }
   const { token } = req.body || {};
   if (typeof token !== 'string' || !token.trim()) {
     return res.status(400).json({ error: 'Verification token is required.' });
@@ -350,7 +358,11 @@ router.post('/verify-email-link', (req, res) => {
     return res.status(400).json({ error: 'Verification link is invalid.' });
   }
   if (rec.used_at) {
-    return res.status(400).json({ error: 'This verification link has already been used.' });
+    const existingUser = hydrateAuthUser(rec.user_id, realtimeHub.getOnlineUserIds());
+    if (existingUser && existingUser.email_verified === 1 && existingUser.email.toLowerCase() === rec.email.toLowerCase()) {
+      return res.json({ ok: true, alreadyVerified: true, user: existingUser });
+    }
+    return res.status(400).json({ error: 'This verification link has already been used or superseded.' });
   }
   if (new Date(rec.expires_at).getTime() <= Date.now()) {
     return res.status(400).json({ error: 'This verification link has expired. Request a new one.' });
@@ -366,8 +378,11 @@ router.post('/verify-email-link', (req, res) => {
 });
 
 router.post('/verify-email', requireAuth, (req: AuthenticatedRequest, res) => {
-  const { code, token } = req.body || {};
   const userId = req.authUser!.id;
+  if (!checkRateLimit(`verifycode:${userId}`, 8, 5 * 60_000)) {
+    return res.status(429).json({ error: 'Too many verification code attempts. Please wait a few minutes or request a new code.' });
+  }
+  const { code, token } = req.body || {};
   const row = db.prepare(`SELECT email_verify_token, email_verified, email FROM users WHERE id = ?`).get(userId) as {
     email_verify_token: string | null;
     email_verified: number;
@@ -389,11 +404,15 @@ router.post('/verify-email', requireAuth, (req: AuthenticatedRequest, res) => {
     db.prepare(`UPDATE email_verification_tokens SET used_at = datetime('now') WHERE id = ?`).run(rec.id);
   } else {
     const cleanCode = typeof code === 'string' ? code.trim().toUpperCase() : '';
+    if (!cleanCode) {
+      return res.status(400).json({ error: 'Please enter the verification code from your email.' });
+    }
+    const cleanCodeHash = sha256(cleanCode);
     const rec = db.prepare(`
       SELECT id, expires_at, used_at FROM email_verification_tokens
-      WHERE user_id = ? AND UPPER(short_code) = ? AND used_at IS NULL
+      WHERE user_id = ? AND (short_code = ? OR UPPER(short_code) = ?) AND used_at IS NULL
       ORDER BY id DESC LIMIT 1
-    `).get(userId, cleanCode) as { id: number; expires_at: string; used_at: string | null } | undefined;
+    `).get(userId, cleanCodeHash, cleanCode) as { id: number; expires_at: string; used_at: string | null } | undefined;
 
     const matchesLegacy = Boolean(row.email_verify_token && cleanCode === row.email_verify_token.toUpperCase());
     if (!rec && !matchesLegacy) {
@@ -429,9 +448,9 @@ router.post('/resend-verification', requireAuth, async (req: AuthenticatedReques
   res.json({
     ok: true,
     deliveredExternally: ver.deliveredExternally,
+    deliveryError: ver.deliveredExternally ? undefined : ver.deliveryError,
+    emailProvider: ver.deliveryProvider,
     emailProviderConfigured: isEmailProviderConfigured(),
-    emailVerificationCode: ver.deliveredExternally ? undefined : ver.shortCode,
-    emailVerificationUrl: ver.deliveredExternally ? undefined : ver.verifyUrl,
   });
 });
 
@@ -470,9 +489,9 @@ router.post('/change-email', requireAuth, async (req: AuthenticatedRequest, res)
     ok: true,
     user,
     deliveredExternally: ver.deliveredExternally,
+    deliveryError: ver.deliveredExternally ? undefined : ver.deliveryError,
+    emailProvider: ver.deliveryProvider,
     emailProviderConfigured: isEmailProviderConfigured(),
-    emailVerificationCode: ver.deliveredExternally ? undefined : ver.shortCode,
-    emailVerificationUrl: ver.deliveredExternally ? undefined : ver.verifyUrl,
   });
 });
 
@@ -503,9 +522,6 @@ router.post('/forgot-password', async (req, res) => {
     const resetUrl = `${getAppBaseUrl(getReqOrigin(req))}/reset-password?token=${rawToken}`;
     const delivery = await sendPasswordResetEmail({ to: user.email, username: user.username, resetUrl });
     deliveredExternally = delivery.deliveredExternally;
-    if (!deliveredExternally) {
-      console.log(`[RELAY Self-Hosted Password Reset] User @${user.username}: ${resetUrl}`);
-    }
     recordSecurityEvent(user.id, 'password_reset_requested', req, 'Single-use 30m reset link generated');
   }
 
@@ -605,13 +621,11 @@ router.post('/recovery-request', (req, res) => {
 
 router.get('/me', requireAuth, (req: AuthenticatedRequest, res) => {
   const user = hydrateAuthUser(req.authUser!.id, realtimeHub.getOnlineUserIds());
-  const verifyRow = db.prepare(`SELECT email_verify_token FROM users WHERE id = ?`).get(req.authUser!.id) as
-    | { email_verify_token: string | null }
-    | undefined;
+  const providerStatus = getEmailProviderStatus();
   res.json({
     user,
-    pendingVerificationToken: !user?.email_verified && !isEmailProviderConfigured() ? verifyRow?.email_verify_token || null : null,
-    emailProviderConfigured: isEmailProviderConfigured(),
+    emailProviderConfigured: providerStatus.configured,
+    emailProvider: providerStatus.provider,
   });
 });
 
@@ -768,6 +782,172 @@ router.delete('/account', requireAuth, (req: AuthenticatedRequest, res) => {
   res.json({ ok: true });
 });
 
+const VALID_PROFILE_THEMES = ['obsidian', 'cobalt', 'emerald', 'amber', 'aurora', 'cyberpunk', 'crimson', 'sakura', 'custom'];
+const VALID_PROFILE_DECORATIONS = [
+  'none',
+  'pulse-ring',
+  'titanium-frame',
+  'orbit',
+  'prism',
+  'cyber-neon',
+  'sakura-petal',
+  'solar-flare',
+  'holo-grid',
+  'minimal-hairline',
+  'frost-crystal',
+  'crimson-edge',
+];
+const VALID_PROFILE_EFFECTS = ['none', 'aurora-drift', 'starfield', 'grid-shimmer', 'neon-scan', 'sakura-drift', 'ember-glow'];
+const VALID_MSG_STYLES = ['cozy', 'compact', 'minimal'];
+
+function sanitizeThemeConfigInput(tc: Record<string, any>, existingJson?: string) {
+  let base: Record<string, any> = {};
+  try {
+    if (existingJson) base = JSON.parse(existingJson);
+  } catch {}
+  const merged = { ...base, ...tc };
+  const isHex = (v: any) => typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v);
+  let sanitizedReportButton: Record<string, any> | undefined = undefined;
+  if (merged.reportButton && typeof merged.reportButton === 'object') {
+    const rb = merged.reportButton;
+    const rawLabel = typeof rb.label === 'string' ? rb.label.trim().slice(0, 24) : '';
+    sanitizedReportButton = {
+      variant: ['outlined', 'solid', 'soft', 'minimal'].includes(rb.variant) ? rb.variant : 'outlined',
+      color: isHex(rb.color) ? rb.color : '#EF4444',
+      label: rawLabel || 'Report Account',
+      placement: ['footer', 'header', 'both'].includes(rb.placement) ? rb.placement : 'footer',
+      showIcon: rb.showIcon !== false,
+    };
+  }
+  return {
+    primaryColor: isHex(merged.primaryColor) ? merged.primaryColor : undefined,
+    secondaryColor: isHex(merged.secondaryColor) ? merged.secondaryColor : undefined,
+    accentColor: isHex(merged.accentColor) ? merged.accentColor : undefined,
+    backgroundColor: isHex(merged.backgroundColor) ? merged.backgroundColor : undefined,
+    textColor: isHex(merged.textColor) ? merged.textColor : undefined,
+    borderColor: isHex(merged.borderColor) ? merged.borderColor : undefined,
+    gradientEnabled: Boolean(merged.gradientEnabled),
+    gradientColors: Array.isArray(merged.gradientColors)
+      ? merged.gradientColors.filter((c: any) => isHex(c)).slice(0, 3)
+      : undefined,
+    gradientAngle: Number.isFinite(Number(merged.gradientAngle)) ? Math.max(0, Math.min(360, Number(merged.gradientAngle))) : 135,
+    opacity: Number.isFinite(Number(merged.opacity)) ? Math.max(25, Math.min(100, Number(merged.opacity))) : 100,
+    intensity: Number.isFinite(Number(merged.intensity)) ? Math.max(10, Math.min(100, Number(merged.intensity))) : 80,
+    bannerOverlay: ['none', 'dark', 'cobalt', 'crimson', 'aurora'].includes(merged.bannerOverlay) ? merged.bannerOverlay : 'none',
+    glowEffect: ['none', 'soft', 'neon', 'prism'].includes(merged.glowEffect) ? merged.glowEffect : 'none',
+    borderEffect: ['none', 'solid', 'gradient', 'glow'].includes(merged.borderEffect) ? merged.borderEffect : 'none',
+    patternEffect: ['none', 'dots', 'grid', 'diagonal'].includes(merged.patternEffect) ? merged.patternEffect : 'none',
+    cardLayout: ['standard', 'compact', 'centered'].includes(merged.cardLayout) ? merged.cardLayout : 'standard',
+    statusStyle: ['subtle', 'pill', 'accent'].includes(merged.statusStyle) ? merged.statusStyle : 'subtle',
+    reportButton: sanitizedReportButton,
+  };
+}
+
+function serializeSavedThemeRow(r: any) {
+  let parsed = {};
+  try {
+    parsed = JSON.parse(r.theme_config_json || '{}');
+  } catch {}
+  return {
+    id: r.id,
+    user_id: r.user_id,
+    name: r.name,
+    profile_theme: r.profile_theme,
+    accent_color: r.accent_color,
+    profile_decoration: r.profile_decoration,
+    profile_effect: r.profile_effect,
+    theme_config: parsed,
+    avatar_url: r.avatar_url || '',
+    banner_url: r.banner_url || '',
+    chat_background: r.chat_background || 'default',
+    message_style: r.message_style || 'cozy',
+    animations_enabled: r.animations_enabled ?? 1,
+    display_name: r.display_name || '',
+    bio: r.bio || '',
+    custom_status: r.custom_status || '',
+    is_autosave: r.is_autosave ?? 0,
+    updated_at: r.updated_at || null,
+    created_at: r.created_at,
+  };
+}
+
+function getUserSavedThemes(userId: number) {
+  const rows = db
+    .prepare(`SELECT * FROM saved_themes WHERE user_id = ? ORDER BY is_autosave DESC, COALESCE(updated_at, created_at) DESC, id DESC`)
+    .all(userId) as any[];
+  return rows.map(serializeSavedThemeRow);
+}
+
+function upsertAutoSavedLook(userId: number, label = 'Previous Look (Auto-Saved)') {
+  const current = db.prepare(`SELECT * FROM profiles WHERE user_id = ?`).get(userId) as Record<string, any> | undefined;
+  if (!current) return;
+  const existingAuto = db.prepare(`SELECT id FROM saved_themes WHERE user_id = ? AND is_autosave = 1 LIMIT 1`).get(userId) as
+    | { id: number }
+    | undefined;
+  if (existingAuto) {
+    db.prepare(`
+      UPDATE saved_themes SET
+        name = ?,
+        profile_theme = ?,
+        accent_color = ?,
+        profile_decoration = ?,
+        profile_effect = ?,
+        theme_config_json = ?,
+        avatar_url = ?,
+        banner_url = ?,
+        chat_background = ?,
+        message_style = ?,
+        animations_enabled = ?,
+        display_name = ?,
+        bio = ?,
+        custom_status = ?,
+        updated_at = datetime('now')
+      WHERE id = ?
+    `).run(
+      label.slice(0, 48),
+      current.profile_theme || 'obsidian',
+      current.accent_color || '#3B82F6',
+      current.profile_decoration || 'none',
+      current.profile_effect || 'none',
+      current.theme_config_json || '{}',
+      current.avatar_url || '',
+      current.banner_url || '',
+      current.chat_background || 'default',
+      current.message_style || 'cozy',
+      current.animations_enabled ?? 1,
+      current.display_name || '',
+      current.bio || '',
+      current.custom_status || '',
+      existingAuto.id
+    );
+  } else {
+    db.prepare(`
+      INSERT INTO saved_themes (
+        user_id, name, profile_theme, accent_color, profile_decoration, profile_effect, theme_config_json,
+        avatar_url, banner_url, chat_background, message_style, animations_enabled, display_name, bio, custom_status,
+        is_autosave, updated_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, datetime('now'))
+    `).run(
+      userId,
+      label.slice(0, 48),
+      current.profile_theme || 'obsidian',
+      current.accent_color || '#3B82F6',
+      current.profile_decoration || 'none',
+      current.profile_effect || 'none',
+      current.theme_config_json || '{}',
+      current.avatar_url || '',
+      current.banner_url || '',
+      current.chat_background || 'default',
+      current.message_style || 'cozy',
+      current.animations_enabled ?? 1,
+      current.display_name || '',
+      current.bio || '',
+      current.custom_status || ''
+    );
+  }
+}
+
 router.patch('/profile', requireAuth, (req: AuthenticatedRequest, res) => {
   const userId = req.authUser!.id;
   const b = req.body || {};
@@ -800,23 +980,6 @@ router.patch('/profile', requireAuth, (req: AuthenticatedRequest, res) => {
   }
 
   const current = db.prepare(`SELECT * FROM profiles WHERE user_id = ?`).get(userId) as Record<string, any>;
-  const validThemes = ['obsidian', 'cobalt', 'emerald', 'amber', 'aurora', 'cyberpunk', 'crimson', 'sakura', 'custom'];
-  const validDecorations = [
-    'none',
-    'pulse-ring',
-    'titanium-frame',
-    'orbit',
-    'prism',
-    'cyber-neon',
-    'sakura-petal',
-    'solar-flare',
-    'holo-grid',
-    'minimal-hairline',
-    'frost-crystal',
-    'crimson-edge',
-  ];
-  const validEffects = ['none', 'aurora-drift', 'starfield', 'grid-shimmer', 'neon-scan', 'sakura-drift', 'ember-glow'];
-  const validMsgStyles = ['cozy', 'compact', 'minimal'];
   const validPrivacyDm = ['everyone', 'friends', 'nobody'];
   const validPrivacyFr = ['everyone', 'mutuals', 'nobody'];
   const validDateFormats = ['auto', 'mdy', 'dmy', 'ymd'];
@@ -824,30 +987,31 @@ router.patch('/profile', requireAuth, (req: AuthenticatedRequest, res) => {
 
   let nextThemeConfigJson = current.theme_config_json || '{}';
   if (b.theme_config && typeof b.theme_config === 'object') {
-    const tc = b.theme_config;
-    const isHex = (v: any) => typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v);
-    const sanitized = {
-      primaryColor: isHex(tc.primaryColor) ? tc.primaryColor : undefined,
-      secondaryColor: isHex(tc.secondaryColor) ? tc.secondaryColor : undefined,
-      accentColor: isHex(tc.accentColor) ? tc.accentColor : undefined,
-      backgroundColor: isHex(tc.backgroundColor) ? tc.backgroundColor : undefined,
-      textColor: isHex(tc.textColor) ? tc.textColor : undefined,
-      borderColor: isHex(tc.borderColor) ? tc.borderColor : undefined,
-      gradientEnabled: Boolean(tc.gradientEnabled),
-      gradientColors: Array.isArray(tc.gradientColors)
-        ? tc.gradientColors.filter((c: any) => isHex(c)).slice(0, 3)
-        : undefined,
-      gradientAngle: Number.isFinite(Number(tc.gradientAngle)) ? Math.max(0, Math.min(360, Number(tc.gradientAngle))) : 135,
-      opacity: Number.isFinite(Number(tc.opacity)) ? Math.max(25, Math.min(100, Number(tc.opacity))) : 100,
-      intensity: Number.isFinite(Number(tc.intensity)) ? Math.max(10, Math.min(100, Number(tc.intensity))) : 80,
-      bannerOverlay: ['none', 'dark', 'cobalt', 'crimson', 'aurora'].includes(tc.bannerOverlay) ? tc.bannerOverlay : 'none',
-      glowEffect: ['none', 'soft', 'neon', 'prism'].includes(tc.glowEffect) ? tc.glowEffect : 'none',
-      borderEffect: ['none', 'solid', 'gradient', 'glow'].includes(tc.borderEffect) ? tc.borderEffect : 'none',
-      patternEffect: ['none', 'dots', 'grid', 'diagonal'].includes(tc.patternEffect) ? tc.patternEffect : 'none',
-      cardLayout: ['standard', 'compact', 'centered'].includes(tc.cardLayout) ? tc.cardLayout : 'standard',
-      statusStyle: ['subtle', 'pill', 'accent'].includes(tc.statusStyle) ? tc.statusStyle : 'subtle',
-    };
+    const sanitized = sanitizeThemeConfigInput(b.theme_config, current.theme_config_json);
     nextThemeConfigJson = JSON.stringify(sanitized);
+  }
+
+  const DEFAULT_BANNER = '/src/assets/images/relay_banner_cosmos_1795682020310.jpg';
+  const currentHasCustomLook =
+    (current.profile_theme && current.profile_theme !== 'obsidian') ||
+    (current.profile_decoration && current.profile_decoration !== 'none') ||
+    (current.profile_effect && current.profile_effect !== 'none') ||
+    (current.accent_color && current.accent_color.toUpperCase() !== '#3B82F6') ||
+    Boolean(current.avatar_url) ||
+    Boolean(current.banner_url && current.banner_url !== DEFAULT_BANNER) ||
+    Boolean(current.theme_config_json && current.theme_config_json !== '{}');
+
+  const isChangingVisualLook =
+    (typeof b.profile_theme === 'string' && VALID_PROFILE_THEMES.includes(b.profile_theme) && b.profile_theme !== current.profile_theme) ||
+    (typeof b.accent_color === 'string' && /^#[0-9a-fA-F]{6}$/.test(b.accent_color) && b.accent_color.toLowerCase() !== String(current.accent_color || '').toLowerCase()) ||
+    (typeof b.profile_decoration === 'string' && VALID_PROFILE_DECORATIONS.includes(b.profile_decoration) && b.profile_decoration !== current.profile_decoration) ||
+    (typeof b.profile_effect === 'string' && VALID_PROFILE_EFFECTS.includes(b.profile_effect) && b.profile_effect !== current.profile_effect) ||
+    (typeof b.banner_url === 'string' && b.banner_url !== current.banner_url) ||
+    (typeof b.avatar_url === 'string' && b.avatar_url !== current.avatar_url) ||
+    (b.theme_config && typeof b.theme_config === 'object' && Object.keys(b.theme_config).some((k) => k !== 'reportButton') && nextThemeConfigJson !== (current.theme_config_json || '{}'));
+
+  if (currentHasCustomLook && isChangingVisualLook) {
+    upsertAutoSavedLook(userId, 'Previous Look (Auto-Saved)');
   }
 
   let nextStatusExpiresAt: string | null = current.status_expires_at ?? null;
@@ -894,13 +1058,13 @@ router.patch('/profile', requireAuth, (req: AuthenticatedRequest, res) => {
     typeof b.avatar_url === 'string' ? b.avatar_url.slice(0, 500) : current.avatar_url,
     typeof b.banner_url === 'string' ? b.banner_url.slice(0, 500) : current.banner_url,
     typeof b.accent_color === 'string' && /^#[0-9a-fA-F]{6}$/.test(b.accent_color) ? b.accent_color : current.accent_color,
-    validThemes.includes(b.profile_theme) ? b.profile_theme : current.profile_theme,
-    validDecorations.includes(b.profile_decoration) ? b.profile_decoration : current.profile_decoration,
-    validEffects.includes(b.profile_effect) ? b.profile_effect : current.profile_effect,
+    VALID_PROFILE_THEMES.includes(b.profile_theme) ? b.profile_theme : current.profile_theme,
+    VALID_PROFILE_DECORATIONS.includes(b.profile_decoration) ? b.profile_decoration : current.profile_decoration,
+    VALID_PROFILE_EFFECTS.includes(b.profile_effect) ? b.profile_effect : current.profile_effect,
     nextThemeConfigJson,
     b.animations_enabled !== undefined ? (b.animations_enabled ? 1 : 0) : current.animations_enabled,
     typeof b.chat_background === 'string' ? b.chat_background.slice(0, 64) : current.chat_background,
-    validMsgStyles.includes(b.message_style) ? b.message_style : current.message_style,
+    VALID_MSG_STYLES.includes(b.message_style) ? b.message_style : current.message_style,
     validPrivacyDm.includes(b.privacy_dm) ? b.privacy_dm : current.privacy_dm,
     validPrivacyFr.includes(b.privacy_friend_req) ? b.privacy_friend_req : current.privacy_friend_req,
     b.show_timezone !== undefined ? (b.show_timezone ? 1 : 0) : current.show_timezone,
@@ -916,17 +1080,13 @@ router.patch('/profile', requireAuth, (req: AuthenticatedRequest, res) => {
   );
 
   const updated = hydrateAuthUser(userId, realtimeHub.getOnlineUserIds());
-  realtimeHub.broadcastAll('presence:update', {
-    user_id: userId,
-    is_online: realtimeHub.isUserOnline(userId),
-    status_presence: updated?.status_presence,
-    custom_status: updated?.profile.custom_status,
-  });
-  res.json({ user: updated });
+  realtimeHub.broadcastUserProfileUpdate(userId);
+  res.json({ user: updated, themes: getUserSavedThemes(userId) });
 });
 
 router.post('/profile/reset', requireAuth, (req: AuthenticatedRequest, res) => {
   const userId = req.authUser!.id;
+  upsertAutoSavedLook(userId, 'Previous Look (Before Reset)');
   db.prepare(`
     UPDATE profiles SET
       accent_color = '#3B82F6',
@@ -938,56 +1098,151 @@ router.post('/profile/reset', requireAuth, (req: AuthenticatedRequest, res) => {
       message_style = 'cozy'
     WHERE user_id = ?
   `).run(userId);
-  res.json({ user: hydrateAuthUser(userId, realtimeHub.getOnlineUserIds()) });
+  realtimeHub.broadcastUserProfileUpdate(userId);
+  res.json({
+    user: hydrateAuthUser(userId, realtimeHub.getOnlineUserIds()),
+    themes: getUserSavedThemes(userId),
+  });
 });
 
 router.get('/themes', requireAuth, (req: AuthenticatedRequest, res) => {
-  const rows = db.prepare(`SELECT * FROM saved_themes WHERE user_id = ? ORDER BY id DESC`).all(req.authUser!.id) as any[];
-  const themes = rows.map((r) => {
-    let parsed = {};
-    try {
-      parsed = JSON.parse(r.theme_config_json || '{}');
-    } catch {}
-    return {
-      id: r.id,
-      user_id: r.user_id,
-      name: r.name,
-      profile_theme: r.profile_theme,
-      accent_color: r.accent_color,
-      profile_decoration: r.profile_decoration,
-      profile_effect: r.profile_effect,
-      theme_config: parsed,
-      created_at: r.created_at,
-    };
-  });
-  res.json({ themes });
+  res.json({ themes: getUserSavedThemes(req.authUser!.id) });
 });
 
 router.post('/themes', requireAuth, (req: AuthenticatedRequest, res) => {
-  const { name, profile_theme, accent_color, profile_decoration, profile_effect, theme_config } = req.body || {};
+  const userId = req.authUser!.id;
+  const b = req.body || {};
+  const { name, profile_theme, accent_color, profile_decoration, profile_effect, theme_config } = b;
   if (typeof name !== 'string' || !name.trim()) {
-    return res.status(400).json({ error: 'Theme name is required.' });
+    return res.status(400).json({ error: 'Look name is required.' });
   }
-  const cleanAccent = typeof accent_color === 'string' && /^#[0-9a-fA-F]{6}$/.test(accent_color) ? accent_color : '#3B82F6';
-  const tcJson = JSON.stringify(theme_config && typeof theme_config === 'object' ? theme_config : {});
+  if (b.avatar_url !== undefined && !isValidSafeUrl(b.avatar_url)) {
+    return res.status(400).json({ error: 'Invalid avatar URL.' });
+  }
+  if (b.banner_url !== undefined && !isValidSafeUrl(b.banner_url)) {
+    return res.status(400).json({ error: 'Invalid banner URL.' });
+  }
+
+  const current = db.prepare(`SELECT * FROM profiles WHERE user_id = ?`).get(userId) as Record<string, any>;
+  const cleanAccent =
+    typeof accent_color === 'string' && /^#[0-9a-fA-F]{6}$/.test(accent_color)
+      ? accent_color
+      : current?.accent_color || '#3B82F6';
+  const tcSanitized =
+    theme_config && typeof theme_config === 'object'
+      ? sanitizeThemeConfigInput(theme_config)
+      : JSON.parse(current?.theme_config_json || '{}');
+
+  const cleanTheme = VALID_PROFILE_THEMES.includes(profile_theme)
+    ? profile_theme
+    : current?.profile_theme || 'obsidian';
+  const cleanDecoration = VALID_PROFILE_DECORATIONS.includes(profile_decoration)
+    ? profile_decoration
+    : current?.profile_decoration || 'none';
+  const cleanEffect = VALID_PROFILE_EFFECTS.includes(profile_effect)
+    ? profile_effect
+    : current?.profile_effect || 'none';
+  const cleanAvatar = typeof b.avatar_url === 'string' ? b.avatar_url.slice(0, 500) : current?.avatar_url || '';
+  const cleanBanner = typeof b.banner_url === 'string' ? b.banner_url.slice(0, 500) : current?.banner_url || '';
+  const cleanChatBg = typeof b.chat_background === 'string' ? b.chat_background.slice(0, 64) : current?.chat_background || 'default';
+  const cleanMsgStyle = VALID_MSG_STYLES.includes(b.message_style) ? b.message_style : current?.message_style || 'cozy';
+  const cleanAnim = b.animations_enabled !== undefined ? (b.animations_enabled ? 1 : 0) : current?.animations_enabled ?? 1;
+  const cleanDisplay = typeof b.display_name === 'string' ? b.display_name.trim().slice(0, 40) : current?.display_name || '';
+  const cleanBio = typeof b.bio === 'string' ? b.bio.slice(0, 300) : current?.bio || '';
+  const cleanStatus = typeof b.custom_status === 'string' ? b.custom_status.slice(0, 80) : current?.custom_status || '';
+
   const info = db.prepare(`
-    INSERT INTO saved_themes (user_id, name, profile_theme, accent_color, profile_decoration, profile_effect, theme_config_json)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO saved_themes (
+      user_id, name, profile_theme, accent_color, profile_decoration, profile_effect, theme_config_json,
+      avatar_url, banner_url, chat_background, message_style, animations_enabled, display_name, bio, custom_status,
+      is_autosave, updated_at
+    )
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, datetime('now'))
   `).run(
-    req.authUser!.id,
+    userId,
     name.trim().slice(0, 40),
-    typeof profile_theme === 'string' ? profile_theme.slice(0, 24) : 'obsidian',
+    cleanTheme,
     cleanAccent,
-    typeof profile_decoration === 'string' ? profile_decoration.slice(0, 32) : 'none',
-    typeof profile_effect === 'string' ? profile_effect.slice(0, 32) : 'none',
-    tcJson
+    cleanDecoration,
+    cleanEffect,
+    JSON.stringify(tcSanitized),
+    cleanAvatar,
+    cleanBanner,
+    cleanChatBg,
+    cleanMsgStyle,
+    cleanAnim,
+    cleanDisplay,
+    cleanBio,
+    cleanStatus
   );
   const row = db.prepare(`SELECT * FROM saved_themes WHERE id = ?`).get(info.lastInsertRowid) as any;
-  res.status(201).json({
-    theme: {
-      ...row,
-      theme_config: JSON.parse(row.theme_config_json || '{}'),
-    },
+  res.status(201).json({ theme: serializeSavedThemeRow(row) });
+});
+
+router.post('/themes/:id/apply', requireAuth, (req: AuthenticatedRequest, res) => {
+  const userId = req.authUser!.id;
+  const tid = Number(req.params.id);
+  const row = db.prepare(`SELECT * FROM saved_themes WHERE id = ? AND user_id = ?`).get(tid, userId) as any;
+  if (!row) return res.status(404).json({ error: 'Saved look not found.' });
+
+  if (!isValidSafeUrl(row.avatar_url) || !isValidSafeUrl(row.banner_url)) {
+    return res.status(400).json({ error: 'Saved look contains an unsafe media URL.' });
+  }
+
+  // Remember the user's current look before switching (unless restoring the auto-backup itself)
+  if (row.is_autosave !== 1) {
+    upsertAutoSavedLook(userId, 'Previous Look (Auto-Saved)');
+  }
+
+  const current = db.prepare(`SELECT * FROM profiles WHERE user_id = ?`).get(userId) as Record<string, any>;
+  const includeIdentity = req.body?.includeIdentity !== false;
+
+  const nextDisplay = includeIdentity && row.display_name ? String(row.display_name).slice(0, 40) : current.display_name;
+  const nextBio = includeIdentity && row.bio !== undefined && row.bio !== null ? String(row.bio).slice(0, 300) : current.bio;
+  const nextStatus =
+    includeIdentity && row.custom_status !== undefined && row.custom_status !== null
+      ? String(row.custom_status).slice(0, 80)
+      : current.custom_status;
+
+  db.prepare(`
+    UPDATE profiles SET
+      display_name = ?,
+      bio = ?,
+      custom_status = ?,
+      avatar_url = ?,
+      banner_url = ?,
+      accent_color = ?,
+      profile_theme = ?,
+      profile_decoration = ?,
+      profile_effect = ?,
+      theme_config_json = ?,
+      animations_enabled = ?,
+      chat_background = ?,
+      message_style = ?
+    WHERE user_id = ?
+  `).run(
+    nextDisplay,
+    nextBio,
+    nextStatus,
+    row.avatar_url !== undefined && row.avatar_url !== null ? String(row.avatar_url).slice(0, 500) : current.avatar_url,
+    row.banner_url !== undefined && row.banner_url !== null ? String(row.banner_url).slice(0, 500) : current.banner_url,
+    /^#[0-9a-fA-F]{6}$/.test(row.accent_color) ? row.accent_color : current.accent_color,
+    VALID_PROFILE_THEMES.includes(row.profile_theme) ? row.profile_theme : 'obsidian',
+    VALID_PROFILE_DECORATIONS.includes(row.profile_decoration) ? row.profile_decoration : 'none',
+    VALID_PROFILE_EFFECTS.includes(row.profile_effect) ? row.profile_effect : 'none',
+    row.theme_config_json || '{}',
+    row.animations_enabled !== undefined ? (row.animations_enabled ? 1 : 0) : 1,
+    typeof row.chat_background === 'string' && row.chat_background ? row.chat_background.slice(0, 64) : 'default',
+    VALID_MSG_STYLES.includes(row.message_style) ? row.message_style : 'cozy',
+    userId
+  );
+
+  const updated = hydrateAuthUser(userId, realtimeHub.getOnlineUserIds());
+  realtimeHub.broadcastUserProfileUpdate(userId);
+
+  res.json({
+    user: updated,
+    themes: getUserSavedThemes(userId),
   });
 });
 

@@ -47,7 +47,6 @@ const LOCALE_OPTIONS = [
 
 export function SettingsModal({
   currentUser,
-  pendingVerifyToken,
   isDarkTheme,
   initialTab = 'account',
   onToggleTheme,
@@ -56,7 +55,6 @@ export function SettingsModal({
   onLogout,
 }: {
   currentUser: AuthUser;
-  pendingVerifyToken: string | null;
   isDarkTheme: boolean;
   initialTab?: 'account' | 'language' | 'privacy' | 'notifications' | 'security';
   onToggleTheme: () => void;
@@ -211,6 +209,26 @@ export function SettingsModal({
       });
       onUserUpdated(res.user);
       setMsg({ type: 'ok', text: 'Email verified.' });
+    } catch (err: any) {
+      setMsg({ type: 'err', text: err.message });
+    }
+  };
+
+  const handleResendVerification = async () => {
+    setMsg(null);
+    try {
+      const res = await api<{
+        deliveredExternally?: boolean;
+        deliveryError?: string;
+      }>('/auth/resend-verification', { method: 'POST' });
+      setMsg({
+        type: res.deliveredExternally ? 'ok' : 'err',
+        text: res.deliveredExternally
+          ? `Verification email sent to ${currentUser.email}. Check your inbox.`
+          : res.deliveryError
+          ? `Email delivery failed: ${res.deliveryError}`
+          : 'External email delivery is not configured yet on this server.',
+      });
     } catch (err: any) {
       setMsg({ type: 'err', text: err.message });
     }
@@ -702,12 +720,6 @@ export function SettingsModal({
                   </div>
                   {!currentUser.email_verified && (
                     <>
-                      {pendingVerifyToken && (
-                        <p className="text-[11px] text-slate-400">
-                          Self-hosted verification code:{' '}
-                          <code className="text-blue-300 select-all">{pendingVerifyToken}</code>
-                        </p>
-                      )}
                       <form onSubmit={handleVerifyEmail} className="flex items-center gap-2">
                         <input
                           type="text"
@@ -718,6 +730,13 @@ export function SettingsModal({
                         />
                         <button type="submit" className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs text-white hover:bg-blue-500">
                           Verify
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleResendVerification}
+                          className="rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-slate-200 hover:bg-white/10"
+                        >
+                          Resend
                         </button>
                       </form>
                     </>

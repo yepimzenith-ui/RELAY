@@ -390,6 +390,16 @@ export function initDatabase() {
       profile_decoration TEXT NOT NULL DEFAULT 'none',
       profile_effect TEXT NOT NULL DEFAULT 'none',
       theme_config_json TEXT NOT NULL DEFAULT '{}',
+      avatar_url TEXT NOT NULL DEFAULT '',
+      banner_url TEXT NOT NULL DEFAULT '',
+      chat_background TEXT NOT NULL DEFAULT 'default',
+      message_style TEXT NOT NULL DEFAULT 'cozy',
+      animations_enabled INTEGER NOT NULL DEFAULT 1,
+      display_name TEXT NOT NULL DEFAULT '',
+      bio TEXT NOT NULL DEFAULT '',
+      custom_status TEXT NOT NULL DEFAULT '',
+      is_autosave INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
@@ -477,6 +487,38 @@ export function initDatabase() {
   }
   if (!profileCols.includes('status_expires_at')) {
     db.exec(`ALTER TABLE profiles ADD COLUMN status_expires_at TEXT`);
+  }
+
+  const savedThemeCols = (db.prepare(`PRAGMA table_info(saved_themes)`).all() as { name: string }[]).map((c) => c.name);
+  if (!savedThemeCols.includes('avatar_url')) {
+    db.exec(`ALTER TABLE saved_themes ADD COLUMN avatar_url TEXT NOT NULL DEFAULT ''`);
+  }
+  if (!savedThemeCols.includes('banner_url')) {
+    db.exec(`ALTER TABLE saved_themes ADD COLUMN banner_url TEXT NOT NULL DEFAULT ''`);
+  }
+  if (!savedThemeCols.includes('chat_background')) {
+    db.exec(`ALTER TABLE saved_themes ADD COLUMN chat_background TEXT NOT NULL DEFAULT 'default'`);
+  }
+  if (!savedThemeCols.includes('message_style')) {
+    db.exec(`ALTER TABLE saved_themes ADD COLUMN message_style TEXT NOT NULL DEFAULT 'cozy'`);
+  }
+  if (!savedThemeCols.includes('animations_enabled')) {
+    db.exec(`ALTER TABLE saved_themes ADD COLUMN animations_enabled INTEGER NOT NULL DEFAULT 1`);
+  }
+  if (!savedThemeCols.includes('display_name')) {
+    db.exec(`ALTER TABLE saved_themes ADD COLUMN display_name TEXT NOT NULL DEFAULT ''`);
+  }
+  if (!savedThemeCols.includes('bio')) {
+    db.exec(`ALTER TABLE saved_themes ADD COLUMN bio TEXT NOT NULL DEFAULT ''`);
+  }
+  if (!savedThemeCols.includes('custom_status')) {
+    db.exec(`ALTER TABLE saved_themes ADD COLUMN custom_status TEXT NOT NULL DEFAULT ''`);
+  }
+  if (!savedThemeCols.includes('is_autosave')) {
+    db.exec(`ALTER TABLE saved_themes ADD COLUMN is_autosave INTEGER NOT NULL DEFAULT 0`);
+  }
+  if (!savedThemeCols.includes('updated_at')) {
+    db.exec(`ALTER TABLE saved_themes ADD COLUMN updated_at TEXT`);
   }
 
   const commCols = (db.prepare(`PRAGMA table_info(communities)`).all() as { name: string }[]).map((c) => c.name);

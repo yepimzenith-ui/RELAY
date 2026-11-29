@@ -46,9 +46,11 @@ function evaluatePassword(pw: string) {
 }
 
 export function LandingAuth({
+  initialBanner,
   onAuthenticated,
 }: {
-  onAuthenticated: (user: AuthUser, token: string, extra?: { recoveryCode?: string; verifyCode?: string }) => void;
+  initialBanner?: { type: 'ok' | 'err'; text: string } | null;
+  onAuthenticated: (user: AuthUser, token: string, extra?: { recoveryCode?: string }) => void;
 }) {
   const [mode, setMode] = useState<AuthMode>('login');
   const [recoverTab, setRecoverTab] = useState<RecoverTab>('email');
@@ -81,9 +83,9 @@ export function LandingAuth({
     user: AuthUser;
     token: string;
     recoveryCode?: string;
-    verifyCode?: string;
-    verifyUrl?: string;
     deliveredExternally?: boolean;
+    deliveryError?: string;
+    emailProviderConfigured?: boolean;
   } | null>(null);
   const [verifyInput, setVerifyInput] = useState('');
   const [showChangeEmail, setShowChangeEmail] = useState(false);
@@ -92,8 +94,8 @@ export function LandingAuth({
 
   const [legalModal, setLegalModal] = useState<'terms' | 'privacy' | null>(null);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialBanner?.type === 'err' ? initialBanner.text : null);
+  const [notice, setNotice] = useState<string | null>(initialBanner?.type === 'ok' ? initialBanner.text : null);
 
   useEffect(() => {
     const pathname = window.location.pathname;
@@ -179,7 +181,11 @@ export function LandingAuth({
     setLoading(true);
     try {
       if (mode === 'login') {
-        const res = await api<{ token?: string; user?: AuthUser; mfaRequired?: boolean }>('/auth/login', {
+        const res = await api<{
+          token?: string;
+          user?: AuthUser;
+          mfaRequired?: boolean;
+        }>('/auth/login', {
           method: 'POST',
           body: JSON.stringify({
             identifier,
@@ -199,9 +205,9 @@ export function LandingAuth({
           token: string;
           user: AuthUser;
           recoveryCode: string;
-          emailVerificationCode?: string;
-          emailVerificationUrl?: string;
           deliveredExternally?: boolean;
+          deliveryError?: string;
+          emailProviderConfigured?: boolean;
         }>('/auth/signup', {
           method: 'POST',
           body: JSON.stringify({
@@ -217,11 +223,11 @@ export function LandingAuth({
           user: res.user,
           token: res.token,
           recoveryCode: res.recoveryCode,
-          verifyCode: res.emailVerificationCode,
-          verifyUrl: res.emailVerificationUrl,
           deliveredExternally: res.deliveredExternally,
+          deliveryError: res.deliveryError,
+          emailProviderConfigured: res.emailProviderConfigured,
         });
-        setVerifyInput(res.emailVerificationCode || '');
+        setVerifyInput('');
         setChangeEmailInput(res.user.email);
         setMode('verify');
       } else if (mode === 'claim-owner') {
@@ -317,25 +323,26 @@ export function LandingAuth({
       const res = await api<{
         ok: boolean;
         deliveredExternally?: boolean;
-        emailVerificationCode?: string;
-        emailVerificationUrl?: string;
+        deliveryError?: string;
+        emailProviderConfigured?: boolean;
       }>('/auth/resend-verification', { method: 'POST' });
       setPendingSession((prev) =>
         prev
           ? {
               ...prev,
-              verifyCode: res.emailVerificationCode,
-              verifyUrl: res.emailVerificationUrl,
               deliveredExternally: res.deliveredExternally,
+              deliveryError: res.deliveryError,
+              emailProviderConfigured: res.emailProviderConfigured,
             }
           : prev
       );
-      if (res.emailVerificationCode) setVerifyInput(res.emailVerificationCode);
-      setNotice(
-        res.deliveredExternally
-          ? `A new verification email has been sent to ${pendingSession.user.email}.`
-          : 'A fresh verification code was generated below (no external email provider is configured on this server).'
-      );
+      if (res.deliveredExternally) {
+        setNotice(`A new verification email has been sent to ${pendingSession.user.email}.`);
+      } else if (res.deliveryError) {
+        setError(`Email delivery failed: ${res.deliveryError}`);
+      } else {
+        setError('External email delivery is not configured yet on this server. Configure SMTP or Resend secrets to receive codes by email.');
+      }
     } catch (err: any) {
       setError(err.message || 'Could not resend verification email.');
     } finally {
@@ -354,8 +361,8 @@ export function LandingAuth({
         ok: boolean;
         user: AuthUser;
         deliveredExternally?: boolean;
-        emailVerificationCode?: string;
-        emailVerificationUrl?: string;
+        deliveryError?: string;
+        emailProviderConfigured?: boolean;
       }>('/auth/change-email', {
         method: 'POST',
         body: JSON.stringify({ newEmail: changeEmailInput.trim() }),
@@ -365,15 +372,21 @@ export function LandingAuth({
           ? {
               ...prev,
               user: res.user,
-              verifyCode: res.emailVerificationCode,
-              verifyUrl: res.emailVerificationUrl,
               deliveredExternally: res.deliveredExternally,
+              deliveryError: res.deliveryError,
+              emailProviderConfigured: res.emailProviderConfigured,
             }
           : prev
       );
-      if (res.emailVerificationCode) setVerifyInput(res.emailVerificationCode);
+      setVerifyInput('');
       setShowChangeEmail(false);
-      setNotice(`Email updated to ${res.user.email}. Enter the new verification code to continue.`);
+      if (res.deliveredExternally) {
+        setNotice(`Email updated to ${res.user.email}. Check your inbox for the verification link or code.`);
+      } else if (res.deliveryError) {
+        setError(`Email updated to ${res.user.email}, but delivery failed: ${res.deliveryError}`);
+      } else {
+        setNotice(`Email updated to ${res.user.email}.`);
+      }
     } catch (err: any) {
       setError(err.message || 'Could not update email address.');
     } finally {
@@ -579,26 +592,24 @@ export function LandingAuth({
 
                     {pendingSession.deliveredExternally ? (
                       <div className="rounded-xl border border-blue-500/25 bg-blue-500/10 p-3.5 text-xs text-slate-200 space-y-1">
-                        <div className="font-medium text-blue-300">Check your inbox</div>
+                        <div className="font-medium text-blue-300">Check your email inbox</div>
                         <p className="text-slate-300">
-                          We sent a verification link and code to <span className="text-white">{pendingSession.user.email}</span>.
+                          We sent a verification link and code to <span className="text-white">{pendingSession.user.email}</span>. Enter the code below or click the link in that email.
                         </p>
                       </div>
                     ) : (
-                      pendingSession.verifyCode && (
-                        <div className="rounded-xl border border-blue-500/25 bg-blue-500/10 p-3.5 text-xs text-slate-200 space-y-1.5">
-                          <div className="font-medium text-blue-300">Self-Hosted Verification (No External Email Provider Configured)</div>
-                          <p className="text-slate-300">
-                            Verification code:{' '}
-                            <code className="font-mono font-semibold text-white select-all">{pendingSession.verifyCode}</code>
-                          </p>
-                          {pendingSession.verifyUrl && (
-                            <p className="text-[11px] text-slate-400 break-all">
-                              Direct link: <code className="text-blue-200 select-all">{pendingSession.verifyUrl}</code>
-                            </p>
-                          )}
+                      <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 p-3.5 text-xs text-slate-200 space-y-1.5">
+                        <div className="font-medium text-amber-300">
+                          {pendingSession.deliveryError
+                            ? 'Email Delivery Failed'
+                            : 'Email Provider Not Configured'}
                         </div>
-                      )
+                        <p className="text-slate-300 leading-relaxed">
+                          {pendingSession.deliveryError
+                            ? `We could not deliver the verification email (${pendingSession.deliveryError}). For security, verification codes are only sent to your inbox and are never displayed on screen.`
+                            : 'External email delivery (SMTP or Resend) is not configured on this server yet. For security, verification codes are never displayed on screen — ask the Platform Owner to configure SMTP or Resend secrets and click Resend Code.'}
+                        </p>
+                      </div>
                     )}
 
                     {pendingSession.recoveryCode && (

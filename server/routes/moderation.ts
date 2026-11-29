@@ -136,22 +136,586 @@ router.get('/moderation/users/:id/history', requireAuth, requireStaff, (req, res
   res.json({ enforcements, reports });
 });
 
+function attachConversationParticipants(messages: any[]) {
+  const convIds = Array.from(
+    new Set(messages.map((m) => m.conversation_id).filter((id): id is number => Boolean(id)))
+  );
+  if (convIds.length === 0) return messages;
+  const placeholders = convIds.map(() => '?').join(', ');
+  const partRows = db
+    .prepare(
+      `
+      SELECT cp.conversation_id, u.id, u.username, p.display_name
+      FROM conversation_participants cp
+      JOIN users u ON u.id = cp.user_id
+      LEFT JOIN profiles p ON p.user_id = cp.user_id
+      WHERE cp.conversation_id IN (${placeholders})
+      ORDER BY u.username ASC
+    `
+    )
+    .all(...convIds) as { conversation_id: number; id: number; username: string; display_name: string | null }[];
+
+  const byConv = new Map<number, { id: number; username: string; display_name: string | null }[]>();
+  for (const r of partRows) {
+    if (!byConv.has(r.conversation_id)) byConv.set(r.conversation_id, []);
+    byConv.get(r.conversation_id)!.push({ id: r.id, username: r.username, display_name: r.display_name });
+  }
+  return messages.map((m) => ({
+    ...m,
+    conversation_participants: m.conversation_id ? byConv.get(m.conversation_id) || [] : [],
+  }));
+}
+
+router.get('/moderation/users/:id/messages', requireAuth, requireStaff, (req: AuthenticatedRequest, res) => {
+  const uid = Number(req.params.id);
+  if (!Number.isFinite(uid)) return res.status(400).json({ error: 'Invalid user ID.' });
+  const rawMessages = db.prepare(`
+    SELECT m.id, m.channel_id, m.conversation_id, m.author_id, m.content, m.attachments_json,
+           m.gif_url, m.deleted_at, m.created_at,
+           u.username as author_username, p.display_name as author_display_name,
+           ch.name as channel_name, cm.name as community_name, conv.type as conversation_type, conv.name as conversation_name
+    FROM messages m
+    JOIN users u ON u.id = m.author_id
+    LEFT JOIN profiles p ON p.user_id = m.author_id
+    LEFT JOIN channels ch ON ch.id = m.channel_id
+    LEFT JOIN communities cm ON cm.id = ch.community_id
+    LEFT JOIN conversations conv ON conv.id = m.conversation_id
+    WHERE m.author_id = ?
+    ORDER BY m.id DESC
+    LIMIT 50
+  `).all(uid);
+  res.json({ messages: attachConversationParticipants(rawMessages) });
+});
+
+router.get('/moderation/messages', requireAuth, requireStaff, (req: AuthenticatedRequest, res) => {
+  const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+  const scope = req.query.scope === 'channels' || req.query.scope === 'dms' ? req.query.scope : 'all';
+  const userId = req.query.userId ? Number(req.query.userId) : null;
+  const beforeId = req.query.beforeId ? Number(req.query.beforeId) : null;
+  const rawLimit = req.query.limit ? Number(req.query.limit) : 50;
+  const limit = Number.isFinite(rawLimit) ? Math.min(80, Math.max(1, rawLimit)) : 50;
+
+  const whereClauses: string[] = ['1=1'];
+  const params: any[] = [];
+
+  if (scope === 'channels') {
+    whereClauses.push('m.channel_id IS NOT NULL');
+  } else if (scope === 'dms') {
+    whereClauses.push('m.conversation_id IS NOT NULL');
+  }
+
+  if (userId && Number.isFinite(userId)) {
+    whereClauses.push('m.author_id = ?');
+    params.push(userId);
+  }
+
+  if (beforeId && Number.isFinite(beforeId)) {
+    whereClauses.push('m.id < ?');
+    params.push(beforeId);
+  }
+
+  if (q.length > 0) {
+    const like = `%${q.replace(/^@/, '')}%`;
+    whereClauses.push('(m.content LIKE ? OR u.username LIKE ? OR p.display_name LIKE ?)');
+    params.push(like, like, like);
+  }
+
+  const rows = db
+    .prepare(
+      `
+      SELECT m.id, m.channel_id, m.conversation_id, m.author_id, m.content, m.attachments_json,
+             m.gif_url, m.deleted_at, m.created_at,
+             u.username as author_username, p.display_name as author_display_name,
+             ch.name as channel_name, cm.name as community_name,
+             conv.type as conversation_type, conv.name as conversation_name
+      FROM messages m
+      JOIN users u ON u.id = m.author_id
+      LEFT JOIN profiles p ON p.user_id = m.author_id
+      LEFT JOIN channels ch ON ch.id = m.channel_id
+      LEFT JOIN communities cm ON cm.id = ch.community_id
+      LEFT JOIN conversations conv ON conv.id = m.conversation_id
+      WHERE ${whereClauses.join(' AND ')}
+      ORDER BY m.id DESC
+      LIMIT ?
+    `
+    )
+    .all(...params, limit + 1) as any[];
+
+  const hasMore = rows.length > limit;
+  const sliced = rows.slice(0, limit);
+  res.json({ messages: attachConversationParticipants(sliced), hasMore });
+});
+
+router.get('/moderation/conversations', requireAuth, requireStaff, (req: AuthenticatedRequest, res) => {
+  const q = typeof req.query.q === 'string' ? req.query.q.trim().replace(/^@/, '') : '';
+  const rawLimit = req.query.limit ? Number(req.query.limit) : 30;
+  const limit = Number.isFinite(rawLimit) ? Math.min(60, Math.max(1, rawLimit)) : 30;
+
+  let rows: any[];
+  if (q.length > 0) {
+    const like = `%${q}%`;
+    rows = db
+      .prepare(
+        `
+        SELECT DISTINCT conv.id, conv.type, conv.name, conv.created_at,
+               (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = conv.id) as message_count,
+               (SELECT MAX(m.id) FROM messages m WHERE m.conversation_id = conv.id) as last_message_id
+        FROM conversations conv
+        LEFT JOIN conversation_participants cp ON cp.conversation_id = conv.id
+        LEFT JOIN users u ON u.id = cp.user_id
+        LEFT JOIN profiles p ON p.user_id = cp.user_id
+        WHERE conv.name LIKE ? OR u.username LIKE ? OR p.display_name LIKE ?
+        ORDER BY COALESCE(last_message_id, 0) DESC, conv.id DESC
+        LIMIT ?
+      `
+      )
+      .all(like, like, like, limit);
+  } else {
+    rows = db
+      .prepare(
+        `
+        SELECT conv.id, conv.type, conv.name, conv.created_at,
+               (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = conv.id) as message_count,
+               (SELECT MAX(m.id) FROM messages m WHERE m.conversation_id = conv.id) as last_message_id
+        FROM conversations conv
+        ORDER BY COALESCE(last_message_id, 0) DESC, conv.id DESC
+        LIMIT ?
+      `
+      )
+      .all(limit);
+  }
+
+  const convIds = rows.map((r) => r.id);
+  const partMap = new Map<number, { id: number; username: string; display_name: string | null }[]>();
+  const lastMsgMap = new Map<number, any>();
+
+  if (convIds.length > 0) {
+    const placeholders = convIds.map(() => '?').join(', ');
+    const partRows = db
+      .prepare(
+        `
+        SELECT cp.conversation_id, u.id, u.username, p.display_name
+        FROM conversation_participants cp
+        JOIN users u ON u.id = cp.user_id
+        LEFT JOIN profiles p ON p.user_id = cp.user_id
+        WHERE cp.conversation_id IN (${placeholders})
+        ORDER BY u.username ASC
+      `
+      )
+      .all(...convIds) as any[];
+    for (const p of partRows) {
+      if (!partMap.has(p.conversation_id)) partMap.set(p.conversation_id, []);
+      partMap.get(p.conversation_id)!.push({ id: p.id, username: p.username, display_name: p.display_name });
+    }
+
+    const lastMsgIds = rows.map((r) => r.last_message_id).filter((id): id is number => Boolean(id));
+    if (lastMsgIds.length > 0) {
+      const mPlaceholders = lastMsgIds.map(() => '?').join(', ');
+      const mRows = db
+        .prepare(
+          `
+          SELECT m.id, m.conversation_id, m.content, m.attachments_json, m.gif_url, m.deleted_at, m.created_at, u.username as author_username
+          FROM messages m
+          JOIN users u ON u.id = m.author_id
+          WHERE m.id IN (${mPlaceholders})
+        `
+        )
+        .all(...lastMsgIds) as any[];
+      for (const m of mRows) lastMsgMap.set(m.conversation_id, m);
+    }
+  }
+
+  const conversations = rows.map((c) => ({
+    ...c,
+    participants: partMap.get(c.id) || [],
+    last_message: lastMsgMap.get(c.id) || null,
+  }));
+
+  res.json({ conversations });
+});
+
+router.get('/moderation/thread', requireAuth, requireStaff, (req: AuthenticatedRequest, res) => {
+  const channelId = req.query.channelId ? Number(req.query.channelId) : null;
+  const conversationId = req.query.conversationId ? Number(req.query.conversationId) : null;
+  const aroundMessageId = req.query.aroundMessageId ? Number(req.query.aroundMessageId) : null;
+  const rawLimit = req.query.limit ? Number(req.query.limit) : 60;
+  const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(10, rawLimit)) : 60;
+
+  if (channelId && Number.isFinite(channelId)) {
+    const ch = db
+      .prepare(
+        `
+        SELECT ch.id, ch.name, cm.name as community_name
+        FROM channels ch
+        LEFT JOIN communities cm ON cm.id = ch.community_id
+        WHERE ch.id = ?
+      `
+      )
+      .get(channelId) as { id: number; name: string; community_name: string | null } | undefined;
+    if (!ch) return res.status(404).json({ error: 'Channel not found.' });
+
+    let rows: any[];
+    if (aroundMessageId && Number.isFinite(aroundMessageId)) {
+      const half = Math.floor(limit / 2);
+      const before = db
+        .prepare(
+          `
+          SELECT m.id, m.channel_id, m.conversation_id, m.author_id, m.content, m.attachments_json,
+                 m.gif_url, m.deleted_at, m.created_at,
+                 u.username as author_username, p.display_name as author_display_name,
+                 ch.name as channel_name, cm.name as community_name
+          FROM messages m
+          JOIN users u ON u.id = m.author_id
+          LEFT JOIN profiles p ON p.user_id = m.author_id
+          LEFT JOIN channels ch ON ch.id = m.channel_id
+          LEFT JOIN communities cm ON cm.id = ch.community_id
+          WHERE m.channel_id = ? AND m.id <= ?
+          ORDER BY m.id DESC LIMIT ?
+        `
+        )
+        .all(channelId, aroundMessageId, half) as any[];
+      const after = db
+        .prepare(
+          `
+          SELECT m.id, m.channel_id, m.conversation_id, m.author_id, m.content, m.attachments_json,
+                 m.gif_url, m.deleted_at, m.created_at,
+                 u.username as author_username, p.display_name as author_display_name,
+                 ch.name as channel_name, cm.name as community_name
+          FROM messages m
+          JOIN users u ON u.id = m.author_id
+          LEFT JOIN profiles p ON p.user_id = m.author_id
+          LEFT JOIN channels ch ON ch.id = m.channel_id
+          LEFT JOIN communities cm ON cm.id = ch.community_id
+          WHERE m.channel_id = ? AND m.id > ?
+          ORDER BY m.id ASC LIMIT ?
+        `
+        )
+        .all(channelId, aroundMessageId, half) as any[];
+      rows = [...before.reverse(), ...after];
+    } else {
+      rows = (
+        db
+          .prepare(
+            `
+            SELECT m.id, m.channel_id, m.conversation_id, m.author_id, m.content, m.attachments_json,
+                   m.gif_url, m.deleted_at, m.created_at,
+                   u.username as author_username, p.display_name as author_display_name,
+                   ch.name as channel_name, cm.name as community_name
+            FROM messages m
+            JOIN users u ON u.id = m.author_id
+            LEFT JOIN profiles p ON p.user_id = m.author_id
+            LEFT JOIN channels ch ON ch.id = m.channel_id
+            LEFT JOIN communities cm ON cm.id = ch.community_id
+            WHERE m.channel_id = ?
+            ORDER BY m.id DESC LIMIT ?
+          `
+          )
+          .all(channelId, limit) as any[]
+      ).reverse();
+    }
+
+    return res.json({
+      thread: {
+        type: 'channel',
+        channelId: ch.id,
+        channelName: ch.name,
+        communityName: ch.community_name,
+      },
+      messages: rows,
+    });
+  }
+
+  if (conversationId && Number.isFinite(conversationId)) {
+    const conv = db.prepare(`SELECT id, type, name FROM conversations WHERE id = ?`).get(conversationId) as
+      | { id: number; type: string; name: string | null }
+      | undefined;
+    if (!conv) return res.status(404).json({ error: 'Conversation not found.' });
+
+    const participants = db
+      .prepare(
+        `
+        SELECT u.id, u.username, p.display_name
+        FROM conversation_participants cp
+        JOIN users u ON u.id = cp.user_id
+        LEFT JOIN profiles p ON p.user_id = cp.user_id
+        WHERE cp.conversation_id = ?
+        ORDER BY u.username ASC
+      `
+      )
+      .all(conversationId);
+
+    let rows: any[];
+    if (aroundMessageId && Number.isFinite(aroundMessageId)) {
+      const half = Math.floor(limit / 2);
+      const before = db
+        .prepare(
+          `
+          SELECT m.id, m.channel_id, m.conversation_id, m.author_id, m.content, m.attachments_json,
+                 m.gif_url, m.deleted_at, m.created_at,
+                 u.username as author_username, p.display_name as author_display_name,
+                 conv.type as conversation_type, conv.name as conversation_name
+          FROM messages m
+          JOIN users u ON u.id = m.author_id
+          LEFT JOIN profiles p ON p.user_id = m.author_id
+          LEFT JOIN conversations conv ON conv.id = m.conversation_id
+          WHERE m.conversation_id = ? AND m.id <= ?
+          ORDER BY m.id DESC LIMIT ?
+        `
+        )
+        .all(conversationId, aroundMessageId, half) as any[];
+      const after = db
+        .prepare(
+          `
+          SELECT m.id, m.channel_id, m.conversation_id, m.author_id, m.content, m.attachments_json,
+                 m.gif_url, m.deleted_at, m.created_at,
+                 u.username as author_username, p.display_name as author_display_name,
+                 conv.type as conversation_type, conv.name as conversation_name
+          FROM messages m
+          JOIN users u ON u.id = m.author_id
+          LEFT JOIN profiles p ON p.user_id = m.author_id
+          LEFT JOIN conversations conv ON conv.id = m.conversation_id
+          WHERE m.conversation_id = ? AND m.id > ?
+          ORDER BY m.id ASC LIMIT ?
+        `
+        )
+        .all(conversationId, aroundMessageId, half) as any[];
+      rows = [...before.reverse(), ...after];
+    } else {
+      rows = (
+        db
+          .prepare(
+            `
+            SELECT m.id, m.channel_id, m.conversation_id, m.author_id, m.content, m.attachments_json,
+                   m.gif_url, m.deleted_at, m.created_at,
+                   u.username as author_username, p.display_name as author_display_name,
+                   conv.type as conversation_type, conv.name as conversation_name
+            FROM messages m
+            JOIN users u ON u.id = m.author_id
+            LEFT JOIN profiles p ON p.user_id = m.author_id
+            LEFT JOIN conversations conv ON conv.id = m.conversation_id
+            WHERE m.conversation_id = ?
+            ORDER BY m.id DESC LIMIT ?
+          `
+          )
+          .all(conversationId, limit) as any[]
+      ).reverse();
+    }
+
+    return res.json({
+      thread: {
+        type: 'conversation',
+        conversationId: conv.id,
+        conversationType: conv.type,
+        conversationName: conv.name,
+        participants,
+      },
+      messages: attachConversationParticipants(rows),
+    });
+  }
+
+  res.status(400).json({ error: 'channelId or conversationId is required.' });
+});
+
 router.get('/moderation/reports', requireAuth, requireModPermission('can_review_reports'), (_req, res) => {
   const reports = db.prepare(`
     SELECT r.*,
            rep.username as reporter_username,
            tgt.username as target_username,
+           tgt.account_status as target_account_status,
+           tgt.role as target_role,
            modu.username as assigned_mod_username,
-           msg.content as message_excerpt
+           msg.content as message_excerpt,
+           msg.attachments_json as message_attachments_json,
+           msg.gif_url as message_gif_url,
+           msg.created_at as message_created_at,
+           msg.deleted_at as message_deleted_at,
+           msg.channel_id as message_channel_id,
+           msg.conversation_id as message_conversation_id,
+           ch.name as message_channel_name,
+           cm.name as message_community_name
     FROM reports r
     JOIN users rep ON rep.id = r.reporter_id
     LEFT JOIN users tgt ON tgt.id = r.target_user_id
     LEFT JOIN users modu ON modu.id = r.assigned_mod_id
     LEFT JOIN messages msg ON msg.id = r.target_message_id
+    LEFT JOIN channels ch ON ch.id = msg.channel_id
+    LEFT JOIN communities cm ON cm.id = ch.community_id
     ORDER BY CASE r.status WHEN 'pending' THEN 0 WHEN 'investigating' THEN 1 ELSE 2 END, r.id DESC
     LIMIT 100
   `).all();
   res.json({ reports });
+});
+
+router.get('/moderation/reports/:id/context', requireAuth, requireModPermission('can_review_reports'), (req, res) => {
+  const reportId = Number(req.params.id);
+  const report = db.prepare(`
+    SELECT r.*, rep.username as reporter_username, tgt.username as target_username
+    FROM reports r
+    JOIN users rep ON rep.id = r.reporter_id
+    LEFT JOIN users tgt ON tgt.id = r.target_user_id
+    WHERE r.id = ?
+  `).get(reportId) as any;
+  if (!report) return res.status(404).json({ error: 'Report not found.' });
+
+  let reportedMessage: any = null;
+  let surroundingMessages: any[] = [];
+  if (report.target_message_id) {
+    reportedMessage = db.prepare(`
+      SELECT m.id, m.channel_id, m.conversation_id, m.author_id, m.content, m.attachments_json,
+             m.gif_url, m.deleted_at, m.created_at,
+             u.username as author_username, p.display_name as author_display_name,
+             ch.name as channel_name, cm.name as community_name, conv.type as conversation_type
+      FROM messages m
+      JOIN users u ON u.id = m.author_id
+      LEFT JOIN profiles p ON p.user_id = m.author_id
+      LEFT JOIN channels ch ON ch.id = m.channel_id
+      LEFT JOIN communities cm ON cm.id = ch.community_id
+      LEFT JOIN conversations conv ON conv.id = m.conversation_id
+      WHERE m.id = ?
+    `).get(report.target_message_id) || null;
+
+    if (reportedMessage?.channel_id) {
+      const before = db.prepare(`
+        SELECT m.id, m.author_id, m.content, m.attachments_json, m.gif_url, m.deleted_at, m.created_at,
+               u.username as author_username, p.display_name as author_display_name
+        FROM messages m
+        JOIN users u ON u.id = m.author_id
+        LEFT JOIN profiles p ON p.user_id = m.author_id
+        WHERE m.channel_id = ? AND m.id < ?
+        ORDER BY m.id DESC LIMIT 5
+      `).all(reportedMessage.channel_id, reportedMessage.id) as any[];
+      const after = db.prepare(`
+        SELECT m.id, m.author_id, m.content, m.attachments_json, m.gif_url, m.deleted_at, m.created_at,
+               u.username as author_username, p.display_name as author_display_name
+        FROM messages m
+        JOIN users u ON u.id = m.author_id
+        LEFT JOIN profiles p ON p.user_id = m.author_id
+        WHERE m.channel_id = ? AND m.id > ?
+        ORDER BY m.id ASC LIMIT 5
+      `).all(reportedMessage.channel_id, reportedMessage.id) as any[];
+      surroundingMessages = [...before.reverse(), reportedMessage, ...after];
+    } else if (reportedMessage?.conversation_id) {
+      const before = db.prepare(`
+        SELECT m.id, m.author_id, m.content, m.attachments_json, m.gif_url, m.deleted_at, m.created_at,
+               u.username as author_username, p.display_name as author_display_name
+        FROM messages m
+        JOIN users u ON u.id = m.author_id
+        LEFT JOIN profiles p ON p.user_id = m.author_id
+        WHERE m.conversation_id = ? AND m.id < ?
+        ORDER BY m.id DESC LIMIT 5
+      `).all(reportedMessage.conversation_id, reportedMessage.id) as any[];
+      const after = db.prepare(`
+        SELECT m.id, m.author_id, m.content, m.attachments_json, m.gif_url, m.deleted_at, m.created_at,
+               u.username as author_username, p.display_name as author_display_name
+        FROM messages m
+        JOIN users u ON u.id = m.author_id
+        LEFT JOIN profiles p ON p.user_id = m.author_id
+        WHERE m.conversation_id = ? AND m.id > ?
+        ORDER BY m.id ASC LIMIT 5
+      `).all(reportedMessage.conversation_id, reportedMessage.id) as any[];
+      surroundingMessages = [...before.reverse(), reportedMessage, ...after];
+    }
+  }
+
+  let targetUserMessages: any[] = [];
+  if (report.target_user_id) {
+    targetUserMessages = db.prepare(`
+      SELECT m.id, m.channel_id, m.conversation_id, m.author_id, m.content, m.attachments_json,
+             m.gif_url, m.deleted_at, m.created_at,
+             u.username as author_username, p.display_name as author_display_name,
+             ch.name as channel_name, cm.name as community_name, conv.type as conversation_type
+      FROM messages m
+      JOIN users u ON u.id = m.author_id
+      LEFT JOIN profiles p ON p.user_id = m.author_id
+      LEFT JOIN channels ch ON ch.id = m.channel_id
+      LEFT JOIN communities cm ON cm.id = ch.community_id
+      LEFT JOIN conversations conv ON conv.id = m.conversation_id
+      WHERE m.author_id = ?
+      ORDER BY m.id DESC
+      LIMIT 20
+    `).all(report.target_user_id);
+  }
+
+  res.json({
+    report,
+    reportedMessage: reportedMessage ? attachConversationParticipants([reportedMessage])[0] : null,
+    surroundingMessages: attachConversationParticipants(surroundingMessages),
+    targetUserMessages: attachConversationParticipants(targetUserMessages),
+  });
+});
+
+router.delete('/moderation/messages/:id', requireAuth, requireModPermission('can_delete_messages'), (req: AuthenticatedRequest, res) => {
+  const msgId = Number(req.params.id);
+  const msg = db.prepare(`SELECT id, author_id, channel_id, conversation_id, content, deleted_at FROM messages WHERE id = ?`).get(msgId) as any;
+  if (!msg) return res.status(404).json({ error: 'Message not found.' });
+  if (!msg.deleted_at) {
+    db.prepare(`UPDATE messages SET deleted_at = datetime('now') WHERE id = ?`).run(msgId);
+    const room = msg.channel_id ? `channel:${msg.channel_id}` : msg.conversation_id ? `conv:${msg.conversation_id}` : null;
+    if (room) {
+      realtimeHub.broadcastRoom(room, 'message:deleted', { room, messageId: msgId });
+    }
+    logModAction({
+      moderatorId: req.authUser!.id,
+      targetUserId: msg.author_id,
+      action: 'delete_reported_message',
+      reason: `Deleted message #${msgId}: ${(msg.content || '').slice(0, 120)}`,
+    });
+  }
+  res.json({ ok: true });
+});
+
+router.delete('/moderation/users/:id', requireAuth, requireStaff, (req: AuthenticatedRequest, res) => {
+  const me = req.authUser!;
+  const targetId = Number(req.params.id);
+  if (!Number.isFinite(targetId)) return res.status(400).json({ error: 'Invalid user ID.' });
+  if (targetId === me.id) return res.status(403).json({ error: 'You cannot delete your own account from moderation.' });
+
+  const target = db.prepare(`SELECT id, username, role FROM users WHERE id = ?`).get(targetId) as
+    | { id: number; username: string; role: string }
+    | undefined;
+  if (!target) return res.status(404).json({ error: 'Account not found.' });
+  if (target.role === 'owner') return res.status(403).json({ error: 'Platform Owner accounts cannot be deleted.' });
+
+  if (me.role !== 'owner') {
+    if (!hasModPermission(me, 'can_ban_users') || !hasModPermission(me, 'can_suspend_accounts')) {
+      return res.status(403).json({ error: 'Missing required permissions (Ban Users and Suspend Accounts) to delete accounts.' });
+    }
+    if (target.role === 'moderator') {
+      return res.status(403).json({ error: 'Only the Platform Owner can delete a moderator account.' });
+    }
+  }
+
+  const rawReason = typeof req.body?.reason === 'string' && req.body.reason.trim()
+    ? req.body.reason.trim().slice(0, 240)
+    : 'Account permanently deleted by platform administration';
+
+  db.transaction(() => {
+    db.prepare(`UPDATE communities SET owner_id = NULL WHERE owner_id = ?`).run(targetId);
+    db.prepare(`UPDATE conversations SET owner_id = NULL WHERE owner_id = ?`).run(targetId);
+    db.prepare(`UPDATE badges SET created_by = NULL WHERE created_by = ?`).run(targetId);
+    db.prepare(`UPDATE user_badges SET awarded_by = NULL WHERE awarded_by = ?`).run(targetId);
+    db.prepare(`UPDATE moderator_permissions SET updated_by = NULL WHERE updated_by = ?`).run(targetId);
+    db.prepare(`UPDATE platform_settings SET updated_by = NULL WHERE updated_by = ?`).run(targetId);
+    db.prepare(`UPDATE account_recovery_requests SET resolved_by = NULL WHERE resolved_by = ?`).run(targetId);
+    db.prepare(`UPDATE enforcements SET revoked_by = NULL WHERE revoked_by = ?`).run(targetId);
+    db.prepare(`UPDATE appeals SET reviewed_by = NULL WHERE reviewed_by = ?`).run(targetId);
+    db.prepare(`UPDATE enforcements SET moderator_id = ? WHERE moderator_id = ?`).run(me.id, targetId);
+    db.prepare(`UPDATE moderation_logs SET moderator_id = ? WHERE moderator_id = ?`).run(me.id, targetId);
+
+    logModAction({
+      moderatorId: me.id,
+      targetUserId: null,
+      action: 'delete_account',
+      reason: `Deleted account @${target.username} (#${targetId}): ${rawReason}`,
+      metadata: { deletedUserId: targetId, deletedUsername: target.username },
+    });
+
+    db.prepare(`DELETE FROM users WHERE id = ?`).run(targetId);
+  })();
+
+  realtimeHub.sendToUser(targetId, 'enforcement:updated', { type: 'account_deleted', reason: rawReason });
+  realtimeHub.disconnectUser(targetId, 'Account deleted by administration');
+  res.json({ ok: true, deletedUsername: target.username });
 });
 
 router.patch('/moderation/reports/:id', requireAuth, requireModPermission('can_review_reports'), (req: AuthenticatedRequest, res) => {
@@ -401,6 +965,7 @@ router.post('/moderation/badges/assign', requireAuth, requireModPermission('can_
     action: 'assign_badge',
     reason: `Awarded badge "${badge.name}"`,
   });
+  realtimeHub.broadcastUserProfileUpdate(targetId);
   res.json({ ok: true });
 });
 
@@ -423,6 +988,7 @@ router.post('/moderation/badges/remove', requireAuth, requireModPermission('can_
     action: 'remove_badge',
     reason: `Removed badge "${badge.name}"`,
   });
+  realtimeHub.broadcastUserProfileUpdate(targetId);
   res.json({ ok: true });
 });
 

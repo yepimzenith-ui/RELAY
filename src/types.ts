@@ -40,6 +40,14 @@ export interface Badge {
   note?: string | null;
 }
 
+export interface ReportButtonConfig {
+  variant?: 'outlined' | 'solid' | 'soft' | 'minimal';
+  color?: string;
+  label?: string;
+  placement?: 'footer' | 'header' | 'both';
+  showIcon?: boolean;
+}
+
 export interface ProfileThemeConfig {
   primaryColor?: string;
   secondaryColor?: string;
@@ -58,6 +66,7 @@ export interface ProfileThemeConfig {
   patternEffect?: 'none' | 'dots' | 'grid' | 'diagonal';
   cardLayout?: 'standard' | 'compact' | 'centered';
   statusStyle?: 'subtle' | 'pill' | 'accent';
+  reportButton?: ReportButtonConfig;
 }
 
 export interface SavedTheme {
@@ -69,6 +78,16 @@ export interface SavedTheme {
   profile_decoration: string;
   profile_effect: string;
   theme_config: ProfileThemeConfig;
+  avatar_url?: string;
+  banner_url?: string;
+  chat_background?: string;
+  message_style?: 'cozy' | 'compact' | 'minimal';
+  animations_enabled?: number;
+  display_name?: string;
+  bio?: string;
+  custom_status?: string;
+  is_autosave?: number;
+  updated_at?: string | null;
   created_at: string;
 }
 
@@ -342,8 +361,18 @@ export interface Report {
   updated_at: string;
   reporter_username?: string;
   target_username?: string;
+  target_account_status?: AccountStatus | null;
+  target_role?: UserRole | null;
   assigned_mod_username?: string;
-  message_excerpt?: string;
+  message_excerpt?: string | null;
+  message_attachments_json?: string | null;
+  message_gif_url?: string | null;
+  message_created_at?: string | null;
+  message_deleted_at?: string | null;
+  message_channel_id?: number | null;
+  message_conversation_id?: number | null;
+  message_channel_name?: string | null;
+  message_community_name?: string | null;
 }
 
 export interface Enforcement {

@@ -784,6 +784,17 @@ export function ChatWorkspace({
     return conversation.participants.filter((p) => readerIds.has(p.id));
   }, [conversation, latestOwnMsg, currentUser.id]);
 
+  const livePanelUser = useMemo(() => {
+    if (!panelUser) return null;
+    if (panelUser.id === currentUser.id) return currentUser;
+    const fromConv = conversation?.participants.find((p) => p.id === panelUser.id);
+    if (fromConv) return fromConv;
+    const fromMembers = communityMembers.find((m) => m.user_id === panelUser.id)?.user;
+    if (fromMembers) return fromMembers;
+    const fromMsg = messages.find((m) => m.author_id === panelUser.id)?.author;
+    return fromMsg || panelUser;
+  }, [panelUser, currentUser, conversation?.participants, communityMembers, messages]);
+
   return (
     <div className={`flex flex-1 min-h-0 ${bgClass}`}>
       <div className="flex flex-1 flex-col min-w-0 min-h-0">
@@ -1707,10 +1718,10 @@ export function ChatWorkspace({
       </div>
 
       {/* In-Conversation Profile Preview Drawer */}
-      {panelUser && (
+      {livePanelUser && (
         <aside className="hidden lg:flex w-80 flex-col border-l border-white/10 bg-[#0E1119] overflow-y-auto p-3 shrink-0">
           <ProfileCardSurface
-            user={panelUser}
+            user={livePanelUser}
             topRightAction={
               <button
                 onClick={() => setPanelUser(null)}
@@ -1722,16 +1733,16 @@ export function ChatWorkspace({
             }
             actionsRow={
               <div className="flex flex-wrap gap-2">
-                {onStartVoiceCall && panelUser.id !== currentUser.id && (
+                {onStartVoiceCall && livePanelUser.id !== currentUser.id && (
                   <button
-                    onClick={() => onStartVoiceCall(panelUser)}
+                    onClick={() => onStartVoiceCall(livePanelUser)}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500"
                   >
                     <Phone className="w-3.5 h-3.5" /> Voice Call
                   </button>
                 )}
                 <button
-                  onClick={() => onOpenProfile(panelUser.id)}
+                  onClick={() => onOpenProfile(livePanelUser.id)}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-white/10"
                 >
                   Full Profile
@@ -1741,7 +1752,7 @@ export function ChatWorkspace({
           >
             <div className="text-[11px] text-slate-400">
               Member since{' '}
-              {formatLocalizedDateTime(panelUser.created_at, currentUser.timezone, currentUser.locale, {
+              {formatLocalizedDateTime(livePanelUser.created_at, currentUser.timezone, currentUser.locale, {
                 locale: currentUser.locale,
                 dateFormat: currentUser.profile.date_format,
                 timeFormat: currentUser.profile.time_format,

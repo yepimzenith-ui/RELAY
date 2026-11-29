@@ -446,7 +446,11 @@ export function requireOwner(req: AuthenticatedRequest, res: Response, next: Nex
 }
 
 export function setSessionCookie(req: Request, res: Response, token: string, maxAgeMs = 7 * 24 * 60 * 60 * 1000) {
-  const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
+  const forwardedProto = String(req.headers['x-forwarded-proto'] || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  const isHttps = req.secure || forwardedProto === 'https';
   if (isHttps) {
     res.cookie('relay_session', token, {
       httpOnly: true,

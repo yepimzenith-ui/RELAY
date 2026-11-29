@@ -63,13 +63,13 @@ type MainView =
 export default function App() {
   const [booting, setBooting] = useState(true);
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
-  const [pendingVerifyToken, setPendingVerifyToken] = useState<string | null>(null);
   const [emailProviderConfigured, setEmailProviderConfigured] = useState(false);
   const [gateVerifyCode, setGateVerifyCode] = useState('');
   const [gateNewEmail, setGateNewEmail] = useState('');
   const [gateShowChangeEmail, setGateShowChangeEmail] = useState(false);
   const [gateBusy, setGateBusy] = useState(false);
   const [gateFeedback, setGateFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [bootAuthBanner, setBootAuthBanner] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [oneTimeRecoveryNotice, setOneTimeRecoveryNotice] = useState<string | null>(null);
   const [isDarkTheme, setIsDarkTheme] = useState(true);
 
@@ -142,6 +142,28 @@ export default function App() {
     });
   };
 
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', isDarkTheme);
+  }, [isDarkTheme]);
+
+  const prefsRestoredForUserRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!currentUser) {
+      prefsRestoredForUserRef.current = null;
+      return;
+    }
+    if (prefsRestoredForUserRef.current === currentUser.id) return;
+    try {
+      const raw = localStorage.getItem(`relay_ui_prefs_${currentUser.id}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (typeof parsed.isDarkTheme === 'boolean') setIsDarkTheme(parsed.isDarkTheme);
+        if (typeof parsed.showMemberList === 'boolean') setShowMemberList(parsed.showMemberList);
+      }
+    } catch {}
+  }, [currentUser?.id]);
+
   const refreshAllData = useCallback(async () => {
     try {
       const [commRes, discRes, friendRes, convRes, assetRes, notifRes, platRes] = await Promise.all([
@@ -163,22 +185,65 @@ export default function App() {
       setNotifications(notifRes.notifications);
       setGlobalAnnouncement(platRes.global_announcement || '');
       setVoiceRooms(platRes.voice_rooms || {});
+
+      const uid = currentUserRef.current?.id;
+      if (uid && prefsRestoredForUserRef.current !== uid) {
+        prefsRestoredForUserRef.current = uid;
+        try {
+          const raw = localStorage.getItem(`relay_ui_prefs_${uid}`);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed.mainView?.type === 'channel') {
+              const c = commRes.communities.find((x) => x.id === parsed.mainView.communityId);
+              const ch = c?.channels?.find((x) => x.id === parsed.mainView.channelId);
+              if (c && ch) {
+                setSidebarMode(c.id);
+                setMainView({ type: 'channel', communityId: c.id, channelId: ch.id });
+              }
+            } else if (parsed.mainView?.type === 'dm') {
+              const conv = convRes.conversations.find((x) => x.id === parsed.mainView.conversationId);
+              if (conv) {
+                setSidebarMode('home');
+                setMainView({ type: 'dm', conversationId: conv.id });
+              }
+            } else if (parsed.mainView?.type === 'discover') {
+              setSidebarMode('home');
+              setMainView({ type: 'discover' });
+            }
+          }
+        } catch {}
+      }
     } catch {}
   }, []);
+
+  useEffect(() => {
+    if (!currentUser || prefsRestoredForUserRef.current !== currentUser.id) return;
+    if (mainView.type === 'voice') return;
+    try {
+      const safeView =
+        mainView.type === 'channel' || mainView.type === 'dm' || mainView.type === 'discover' || mainView.type === 'friends'
+          ? mainView
+          : { type: 'friends' };
+      localStorage.setItem(
+        `relay_ui_prefs_${currentUser.id}`,
+        JSON.stringify({
+          isDarkTheme,
+          showMemberList,
+          sidebarMode,
+          mainView: safeView,
+        })
+      );
+    } catch {}
+  }, [currentUser?.id, isDarkTheme, showMemberList, sidebarMode, mainView]);
 
   const refreshMe = useCallback(async () => {
     try {
       const res = await api<{
         user: AuthUser;
-        pendingVerificationToken: string | null;
         emailProviderConfigured?: boolean;
       }>('/auth/me');
       setCurrentUser(res.user);
-      setPendingVerifyToken(res.pendingVerificationToken);
       setEmailProviderConfigured(Boolean(res.emailProviderConfigured));
-      if (res.pendingVerificationToken) {
-        setGateVerifyCode((prev) => prev || res.pendingVerificationToken || '');
-      }
       if (res.user.account_status === 'banned' || res.user.account_status === 'suspended') {
         const enf = await api<{ enforcements: Enforcement[] }>('/my-enforcements');
         setMyEnforcements(enf.enforcements);
@@ -196,13 +261,24 @@ export default function App() {
       const params = new URLSearchParams(window.location.search);
       const urlToken = params.get('token');
       if (pathname === '/verify-email' && urlToken) {
+        window.history.replaceState({}, '', '/');
         try {
-          await api('/auth/verify-email-link', {
+          const res = await api<{ ok: boolean; alreadyVerified?: boolean; user: AuthUser }>('/auth/verify-email-link', {
             method: 'POST',
             body: JSON.stringify({ token: urlToken }),
           });
-          window.history.replaceState({}, '', '/');
-        } catch {}
+          setBootAuthBanner({
+            type: 'ok',
+            text: res.alreadyVerified
+              ? `Email is already verified for @${res.user.username}.`
+              : `Email verified for @${res.user.username}!`,
+          });
+        } catch (err: any) {
+          setBootAuthBanner({
+            type: 'err',
+            text: err?.message || 'Verification link is invalid or expired.',
+          });
+        }
       }
       const u = await refreshMe();
       if (u && u.email_verified === 1) await refreshAllData();
@@ -227,6 +303,47 @@ export default function App() {
       wsRef.current.send(JSON.stringify(payload));
     }
   }, []);
+
+  const syncPublicUserEverywhere = useCallback((pub: PublicUser) => {
+    if (!pub || !pub.id) return;
+    setCurrentUser((prev) =>
+      prev && prev.id === pub.id
+        ? {
+            ...prev,
+            ...pub,
+            email: prev.email,
+            mfa_enabled: prev.mfa_enabled,
+          }
+        : prev
+    );
+    setFriends((prev) => prev.map((f) => (f.id === pub.id ? pub : f)));
+    setBlockedUsers((prev) => prev.map((b) => (b.id === pub.id ? pub : b)));
+    setFriendRequests((prev) =>
+      prev.map((r) => (r.other_user?.id === pub.id ? { ...r, other_user: pub } : r))
+    );
+    setCommunityMembers((prev) =>
+      prev.map((m) => (m.user_id === pub.id ? { ...m, user: pub } : m))
+    );
+    setConversations((prev) =>
+      prev.map((c) =>
+        c.participants.some((p) => p.id === pub.id)
+          ? { ...c, participants: c.participants.map((p) => (p.id === pub.id ? pub : p)) }
+          : c
+      )
+    );
+    setMessages((prev) =>
+      prev.map((m) => (m.author_id === pub.id ? { ...m, author: pub } : m))
+    );
+    setProfileInspect((prev) => (prev && prev.user.id === pub.id ? { ...prev, user: pub } : prev));
+  }, []);
+
+  const handleCurrentUserUpdated = useCallback(
+    (updated: AuthUser) => {
+      setCurrentUser(updated);
+      syncPublicUserEverywhere(updated);
+    },
+    [syncPublicUserEverywhere]
+  );
 
   // WebSocket Connection Lifecycle
   useEffect(() => {
@@ -296,20 +413,36 @@ export default function App() {
             if (payload.room === currentRoomRef.current) {
               setTypingUsers((prev) => prev.filter((u) => u.user_id !== payload.user_id));
             }
+          } else if (type === 'profile:updated') {
+            if (payload?.user) {
+              syncPublicUserEverywhere(payload.user);
+            }
           } else if (type === 'presence:update') {
-            setFriends((prev) =>
-              prev.map((f) =>
-                f.id === payload.user_id
-                  ? { ...f, is_online: payload.is_online, status_presence: payload.status_presence }
-                  : f
+            const applyPresence = (u: PublicUser): PublicUser => ({
+              ...u,
+              is_online: payload.is_online,
+              status_presence: payload.status_presence ?? u.status_presence,
+              profile:
+                payload.custom_status !== undefined
+                  ? { ...u.profile, custom_status: payload.custom_status }
+                  : u.profile,
+            });
+            setFriends((prev) => prev.map((f) => (f.id === payload.user_id ? applyPresence(f) : f)));
+            setCommunityMembers((prev) =>
+              prev.map((m) => (m.user_id === payload.user_id ? { ...m, user: applyPresence(m.user) } : m))
+            );
+            setConversations((prev) =>
+              prev.map((c) =>
+                c.participants.some((p) => p.id === payload.user_id)
+                  ? { ...c, participants: c.participants.map((p) => (p.id === payload.user_id ? applyPresence(p) : p)) }
+                  : c
               )
             );
-            setCommunityMembers((prev) =>
-              prev.map((m) =>
-                m.user_id === payload.user_id
-                  ? { ...m, user: { ...m.user, is_online: payload.is_online, status_presence: payload.status_presence } }
-                  : m
-              )
+            setMessages((prev) =>
+              prev.map((m) => (m.author_id === payload.user_id ? { ...m, author: applyPresence(m.author) } : m))
+            );
+            setProfileInspect((prev) =>
+              prev && prev.user.id === payload.user_id ? { ...prev, user: applyPresence(prev.user) } : prev
             );
           } else if (type === 'notification:new') {
             api<{ notifications: RelayNotification[] }>('/notifications').then((r) => setNotifications(r.notifications)).catch(() => {});
@@ -338,7 +471,14 @@ export default function App() {
           } else if (type === 'platform:announcement') {
             setGlobalAnnouncement(payload.announcement || '');
           } else if (type === 'enforcement:updated') {
-            refreshMe();
+            if (payload?.type === 'account_deleted') {
+              setMemoryToken(null);
+              wsRef.current?.close();
+              setCurrentUser(null);
+              setShowSettings(false);
+            } else {
+              refreshMe();
+            }
           } else if (type === 'community:updated') {
             refreshAllData();
             if (payload?.action === 'kicked' || payload?.action === 'banned') {
@@ -365,7 +505,7 @@ export default function App() {
       wsRef.current?.close();
       wsRef.current = null;
     };
-  }, [currentUser?.id, refreshMe]);
+  }, [currentUser?.id, refreshMe, syncPublicUserEverywhere]);
 
   // Load room messages & subscribe when switching channel or DM
   useEffect(() => {
@@ -541,12 +681,16 @@ export default function App() {
   if (!currentUser) {
     return (
       <LandingAuth
+        initialBanner={bootAuthBanner}
         onAuthenticated={async (user, token, extra) => {
           setMemoryToken(token);
           setCurrentUser(user);
           if (extra?.recoveryCode) setOneTimeRecoveryNotice(extra.recoveryCode);
-          if (extra?.verifyCode) setPendingVerifyToken(extra.verifyCode);
-          if (user.email_verified === 1) await refreshAllData();
+          if (user.email_verified === 1) {
+            await refreshAllData();
+          } else {
+            await refreshMe();
+          }
         }}
       />
     );
@@ -589,12 +733,18 @@ export default function App() {
             </div>
           )}
 
-          {!emailProviderConfigured && pendingVerifyToken && (
+          {emailProviderConfigured ? (
             <div className="rounded-xl border border-blue-500/25 bg-blue-500/10 p-3.5 text-xs space-y-1">
-              <div className="font-medium text-blue-300">Self-Hosted Verification Code</div>
+              <div className="font-medium text-blue-300">Check your email inbox</div>
               <p className="text-slate-300">
-                No external email service is configured on this server. Your verification code is{' '}
-                <code className="font-mono font-semibold text-white select-all">{pendingVerifyToken}</code>.
+                Enter the verification code sent to <span className="text-white">{currentUser.email}</span> or click the link in that email.
+              </p>
+            </div>
+          ) : (
+            <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 p-3.5 text-xs space-y-1.5">
+              <div className="font-medium text-amber-300">Email Provider Not Configured</div>
+              <p className="text-slate-300 leading-relaxed">
+                No external email service (SMTP or Resend) is configured on this server yet. For security, verification codes are never shown on screen — ask the Platform Owner to configure email secrets (or verify your account in the Owner Control Panel) and click Resend.
               </p>
             </div>
           )}
@@ -610,7 +760,7 @@ export default function App() {
                   body: JSON.stringify({ code: gateVerifyCode.trim() }),
                 });
                 setCurrentUser(res.user);
-                setPendingVerifyToken(null);
+                setGateVerifyCode('');
                 await refreshAllData();
               } catch (err: any) {
                 setGateFeedback({ type: 'err', text: err.message || 'Invalid verification code.' });
@@ -625,7 +775,7 @@ export default function App() {
               required
               value={gateVerifyCode}
               onChange={(e) => setGateVerifyCode(e.target.value)}
-              placeholder="Enter verification code"
+              placeholder="Enter verification code from your email"
               className="w-full rounded-lg border border-white/10 bg-[#090B10] px-3.5 py-2.5 text-sm font-mono text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
             />
             <div className="flex gap-2">
@@ -645,17 +795,19 @@ export default function App() {
                   try {
                     const res = await api<{
                       deliveredExternally?: boolean;
-                      emailVerificationCode?: string;
+                      deliveryError?: string;
+                      emailProviderConfigured?: boolean;
                     }>('/auth/resend-verification', { method: 'POST' });
-                    if (res.emailVerificationCode) {
-                      setPendingVerifyToken(res.emailVerificationCode);
-                      setGateVerifyCode(res.emailVerificationCode);
+                    if (res.emailProviderConfigured !== undefined) {
+                      setEmailProviderConfigured(Boolean(res.emailProviderConfigured));
                     }
                     setGateFeedback({
-                      type: 'ok',
+                      type: res.deliveredExternally ? 'ok' : 'err',
                       text: res.deliveredExternally
-                        ? `Sent a fresh verification email to ${currentUser.email}.`
-                        : 'Generated a fresh verification code above.',
+                        ? `Sent a fresh verification email to ${currentUser.email}. Check your inbox.`
+                        : res.deliveryError
+                        ? `Email delivery failed: ${res.deliveryError}`
+                        : 'External email delivery is not configured yet on this server. Configure SMTP or Resend secrets to send verification emails.',
                     });
                   } catch (err: any) {
                     setGateFeedback({ type: 'err', text: err.message });
@@ -690,18 +842,23 @@ export default function App() {
                   try {
                     const res = await api<{
                       user: AuthUser;
-                      emailVerificationCode?: string;
+                      deliveredExternally?: boolean;
+                      deliveryError?: string;
                     }>('/auth/change-email', {
                       method: 'POST',
                       body: JSON.stringify({ newEmail: gateNewEmail.trim() }),
                     });
                     setCurrentUser(res.user);
-                    if (res.emailVerificationCode) {
-                      setPendingVerifyToken(res.emailVerificationCode);
-                      setGateVerifyCode(res.emailVerificationCode);
-                    }
+                    setGateVerifyCode('');
                     setGateShowChangeEmail(false);
-                    setGateFeedback({ type: 'ok', text: `Email updated to ${res.user.email}.` });
+                    setGateFeedback({
+                      type: res.deliveredExternally ? 'ok' : res.deliveryError ? 'err' : 'ok',
+                      text: res.deliveredExternally
+                        ? `Email updated to ${res.user.email}. Check your inbox for the verification email.`
+                        : res.deliveryError
+                        ? `Email updated to ${res.user.email}, but delivery failed: ${res.deliveryError}`
+                        : `Email updated to ${res.user.email}.`,
+                    });
                   } catch (err: any) {
                     setGateFeedback({ type: 'err', text: err.message });
                   } finally {
@@ -1459,7 +1616,7 @@ export default function App() {
             setShowRelayBoost(false);
             setRelayBoostMode('presets');
           }}
-          onUserUpdated={setCurrentUser}
+          onUserUpdated={handleCurrentUserUpdated}
           onAssetsUpdated={refreshAllData}
         />
       )}
@@ -1467,12 +1624,11 @@ export default function App() {
       {showSettings && (
         <SettingsModal
           currentUser={currentUser}
-          pendingVerifyToken={pendingVerifyToken}
           isDarkTheme={isDarkTheme}
           initialTab={settingsInitialTab}
           onToggleTheme={toggleTheme}
           onClose={() => setShowSettings(false)}
-          onUserUpdated={setCurrentUser}
+          onUserUpdated={handleCurrentUserUpdated}
           onLogout={handleLogout}
         />
       )}
@@ -1481,7 +1637,7 @@ export default function App() {
         <OnboardingModal
           currentUser={currentUser}
           discoverCommunities={discoverCommunities}
-          onComplete={(updatedUser) => setCurrentUser(updatedUser)}
+          onComplete={handleCurrentUserUpdated}
           onOpenRelayBoost={() => setShowRelayBoost(true)}
           onOpenCreateCommunity={() => setShowCreateCommunity(true)}
           onRefreshAll={refreshAllData}
@@ -1544,10 +1700,10 @@ export default function App() {
           onOpenOwnProfile={() => openUserProfile(currentUser.id)}
           onResetProfileAppearance={async () => {
             const res = await api<{ user: AuthUser }>('/auth/profile/reset', { method: 'POST' });
-            setCurrentUser(res.user);
+            handleCurrentUserUpdated(res.user);
           }}
           onSaveThemePreset={async (name) => {
-            const label = (name || '').trim() || `Theme ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+            const label = (name || '').trim() || `Look ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
             await api('/auth/themes', {
               method: 'POST',
               body: JSON.stringify({
@@ -1557,6 +1713,14 @@ export default function App() {
                 profile_decoration: currentUser.profile.profile_decoration,
                 profile_effect: currentUser.profile.profile_effect,
                 theme_config: currentUser.profile.theme_config || {},
+                avatar_url: currentUser.profile.avatar_url || '',
+                banner_url: currentUser.profile.banner_url || '',
+                chat_background: currentUser.profile.chat_background || 'default',
+                message_style: currentUser.profile.message_style || 'cozy',
+                animations_enabled: currentUser.profile.animations_enabled !== 0,
+                display_name: currentUser.profile.display_name,
+                bio: currentUser.profile.bio,
+                custom_status: currentUser.profile.custom_status,
               }),
             });
           }}
@@ -1595,6 +1759,23 @@ export default function App() {
           onOpenModUser={(uid) => {
             setProfileInspect(null);
             setMainView({ type: 'moderation', focusUserId: uid });
+          }}
+          onEditLook={() => {
+            setProfileInspect(null);
+            setShowRelayBoost(true);
+          }}
+          onEditProfile={() => {
+            setProfileInspect(null);
+            setSettingsInitialTab('account');
+            setShowSettings(true);
+          }}
+          reportButtonConfig={currentUser.profile.theme_config?.reportButton}
+          onSaveReportButtonConfig={async (cfg) => {
+            const res = await api<{ user: AuthUser }>('/auth/profile', {
+              method: 'PATCH',
+              body: JSON.stringify({ theme_config: { reportButton: cfg } }),
+            });
+            handleCurrentUserUpdated(res.user);
           }}
         />
       )}

@@ -357,6 +357,7 @@ export function ReportModal({
   onClose: () => void;
 }) {
   const [category, setCategory] = useState('Harassment');
+  const [customCategory, setCustomCategory] = useState('');
   const [description, setDescription] = useState('');
   const [submitted, setSubmitted] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -364,10 +365,11 @@ export function ReportModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErr(null);
+    const finalCategory = category === 'Other' ? (customCategory.trim() || 'Other') : category;
     try {
       await api('/reports', {
         method: 'POST',
-        body: JSON.stringify({ targetUserId, targetMessageId, communityId, category, description }),
+        body: JSON.stringify({ targetUserId, targetMessageId, communityId, category: finalCategory, description }),
       });
       setSubmitted(true);
     } catch (e: any) {
@@ -405,8 +407,23 @@ export function ReportModal({
                 <option value="Spam">Spam or Scam</option>
                 <option value="Inappropriate Content">Inappropriate Content</option>
                 <option value="Community Rule Violation">Community Rule Violation</option>
+                <option value="Other">Other (Custom Reason)</option>
               </select>
             </div>
+            {category === 'Other' && (
+              <div>
+                <label className="block text-xs text-slate-300 mb-1">Custom Category</label>
+                <input
+                  type="text"
+                  maxLength={48}
+                  required
+                  value={customCategory}
+                  onChange={(e) => setCustomCategory(e.target.value)}
+                  placeholder="Enter a short report category..."
+                  className="w-full rounded-lg border border-white/10 bg-[#090B10] px-3 py-2 text-xs text-white"
+                />
+              </div>
+            )}
             <div>
               <label className="block text-xs text-slate-300 mb-1">Details</label>
               <textarea

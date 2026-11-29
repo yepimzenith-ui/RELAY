@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Award, Crown, Globe, Lock, Megaphone, Plus, Settings, Shield, Trash2, UserCheck, UserMinus } from 'lucide-react';
+import { Award, Ban, Clock, Crown, Globe, Lock, Megaphone, Plus, Search, Settings, Shield, Trash2, UserCheck, UserMinus } from 'lucide-react';
 import { api } from '../lib/api';
 import { formatLocalizedDateTime } from '../lib/time';
 import { BadgeGlyph, BadgeStrip, RelayAvatar } from './AvatarAndBadge';
@@ -55,6 +55,13 @@ export function OwnerControlPanel({
 
   const [badgeTargetUserId, setBadgeTargetUserId] = useState<string>('');
   const [badgeAssignId, setBadgeAssignId] = useState<string>('');
+  const [userSearch, setUserSearch] = useState('');
+  const [actionReason, setActionReason] = useState('');
+  const [confirmDeleteUserId, setConfirmDeleteUserId] = useState<number | null>(null);
+  const [busyUserAction, setBusyUserAction] = useState(false);
+  const [emailStatus, setEmailStatus] = useState<{ configured: boolean; provider: string; fromAddress: string } | null>(null);
+  const [testEmailTo, setTestEmailTo] = useState(currentUser.email);
+  const [testingEmail, setTestingEmail] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
   const loadOverview = async () => {
@@ -66,6 +73,7 @@ export function OwnerControlPanel({
         settings: PlatformSettings;
         logs: ModerationLog[];
         recoveryRequests?: any[];
+        emailStatus?: { configured: boolean; provider: string; fromAddress: string };
       }>('/owner/overview');
       setUsers(res.users);
       setBadges(res.badges);
@@ -73,6 +81,7 @@ export function OwnerControlPanel({
       setSettings(res.settings);
       setLogs(res.logs);
       setRecoveryRequests(res.recoveryRequests || []);
+      if (res.emailStatus) setEmailStatus(res.emailStatus);
       const firstMod = res.users.find((u) => u.role === 'moderator');
       if (firstMod && !selectedModId) setSelectedModId(firstMod.id);
     } catch {}
@@ -205,8 +214,118 @@ export function OwnerControlPanel({
     }
   };
 
+  const ownerAccountEnforce = async (user: PublicUser, type: 'suspension' | 'ban') => {
+    setNotice(null);
+    setBusyUserAction(true);
+    try {
+      await api('/moderation/enforce', {
+        method: 'POST',
+        body: JSON.stringify({
+          userId: user.id,
+          type,
+          reason: actionReason.trim() || `${type === 'ban' ? 'Banned' : 'Suspended'} by Platform Owner`,
+          durationMinutes: type === 'suspension' ? 1440 : null,
+        }),
+      });
+      await loadOverview();
+      setNotice(`@${user.username} has been ${type === 'ban' ? 'banned' : 'suspended for 24h'}.`);
+    } catch (err: any) {
+      setNotice(err.message);
+    } finally {
+      setBusyUserAction(false);
+    }
+  };
+
+  const ownerAccountRevoke = async (user: PublicUser) => {
+    const revokeType =
+      user.account_status === 'banned'
+        ? 'ban'
+        : user.account_status === 'suspended'
+        ? 'suspension'
+        : 'timeout';
+    setNotice(null);
+    setBusyUserAction(true);
+    try {
+      await api('/moderation/revoke', {
+        method: 'POST',
+        body: JSON.stringify({
+          userId: user.id,
+          type: revokeType,
+          reason: actionReason.trim() || 'Account restored by Platform Owner',
+        }),
+      });
+      await loadOverview();
+      setNotice(`Restored @${user.username} to active status.`);
+    } catch (err: any) {
+      setNotice(err.message);
+    } finally {
+      setBusyUserAction(false);
+    }
+  };
+
+  const ownerDeleteAccount = async (user: PublicUser) => {
+    setNotice(null);
+    setBusyUserAction(true);
+    try {
+      await api(`/moderation/users/${user.id}`, {
+        method: 'DELETE',
+        body: JSON.stringify({
+          reason: actionReason.trim() || 'Account permanently deleted by Platform Owner',
+        }),
+      });
+      setConfirmDeleteUserId(null);
+      await loadOverview();
+      await onSettingsUpdated();
+      setNotice(`Account @${user.username} permanently deleted.`);
+    } catch (err: any) {
+      setNotice(err.message);
+    } finally {
+      setBusyUserAction(false);
+    }
+  };
+
+  const ownerVerifyUserEmail = async (user: PublicUser) => {
+    setNotice(null);
+    setBusyUserAction(true);
+    try {
+      await api(`/owner/users/${user.id}/verify-email`, { method: 'POST' });
+      await loadOverview();
+      setNotice(`Marked @${user.username}'s email as verified.`);
+    } catch (err: any) {
+      setNotice(err.message);
+    } finally {
+      setBusyUserAction(false);
+    }
+  };
+
+  const sendOwnerTestEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setNotice(null);
+    setTestingEmail(true);
+    try {
+      const res = await api<{ ok: boolean; provider: string; to: string }>('/owner/test-email', {
+        method: 'POST',
+        body: JSON.stringify({ to: testEmailTo.trim() }),
+      });
+      setNotice(`Test email delivered to ${res.to} via ${res.provider.toUpperCase()}.`);
+    } catch (err: any) {
+      setNotice(err.message || 'Test email failed.');
+    } finally {
+      setTestingEmail(false);
+    }
+  };
+
   const moderators = users.filter((u) => u.role === 'moderator');
   const selectedMod = moderators.find((m) => m.id === selectedModId) || moderators[0] || null;
+  const filteredUsers = users.filter((u) => {
+    const q = userSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      u.username.toLowerCase().includes(q) ||
+      u.profile.display_name.toLowerCase().includes(q) ||
+      u.account_status.toLowerCase().includes(q)
+    );
+  });
 
   return (
     <div className="flex flex-1 flex-col bg-[#090B10] min-h-0 overflow-hidden">
@@ -401,53 +520,166 @@ export function OwnerControlPanel({
         )}
 
         {tab === 'users' && (
-          <div className="max-w-6xl mx-auto rounded-xl border border-white/10 bg-[#10131C] overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-white/10 bg-[#090B10] text-slate-400">
-                  <tr>
-                    <th className="px-4 py-3">User</th>
-                    <th className="px-4 py-3">Role</th>
-                    <th className="px-4 py-3">Account Status</th>
-                    <th className="px-4 py-3">Badges</th>
-                    <th className="px-4 py-3 text-right">Staff Role Control</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/5 text-slate-200">
-                  {users.map((u) => (
-                    <tr key={u.id}>
-                      <td className="px-4 py-3">
-                        <div className="font-medium text-white">{u.profile.display_name}</div>
-                        <div className="text-[11px] text-slate-400">@{u.username}</div>
-                      </td>
-                      <td className="px-4 py-3 capitalize">{u.role}</td>
-                      <td className="px-4 py-3 capitalize">{u.account_status}</td>
-                      <td className="px-4 py-3">
-                        <BadgeStrip badges={u.badges} max={5} />
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        {u.role === 'owner' ? (
-                          <span className="text-amber-400 font-medium">Platform Owner</span>
-                        ) : u.role === 'moderator' ? (
-                          <button
-                            onClick={() => setStaffRole(u.id, 'user')}
-                            className="rounded border border-red-500/30 bg-red-500/10 px-2.5 py-1 text-[11px] text-red-300"
-                          >
-                            Demote to User
-                          </button>
-                        ) : (
-                          <button
-                            onClick={() => setStaffRole(u.id, 'moderator')}
-                            className="rounded bg-blue-600 px-2.5 py-1 text-[11px] text-white hover:bg-blue-500"
-                          >
-                            Promote to Moderator
-                          </button>
-                        )}
-                      </td>
+          <div className="max-w-6xl mx-auto space-y-4">
+            <div className="flex flex-wrap items-center gap-3 rounded-xl border border-white/10 bg-[#10131C] p-3.5">
+              <div className="relative flex-1 min-w-[200px]">
+                <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-2.5" />
+                <input
+                  type="text"
+                  value={userSearch}
+                  onChange={(e) => setUserSearch(e.target.value)}
+                  placeholder="Filter users by username, name, or status..."
+                  className="w-full rounded-lg border border-white/10 bg-[#090B10] pl-8 pr-3 py-2 text-xs text-white"
+                />
+              </div>
+              <input
+                type="text"
+                value={actionReason}
+                onChange={(e) => setActionReason(e.target.value)}
+                placeholder="Optional audit reason for ban / suspend / delete..."
+                className="flex-1 min-w-[220px] rounded-lg border border-white/10 bg-[#090B10] px-3 py-2 text-xs text-white"
+              />
+            </div>
+
+            <div className="rounded-xl border border-white/10 bg-[#10131C] overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-white/10 bg-[#090B10] text-slate-400">
+                    <tr>
+                      <th className="px-4 py-3">User</th>
+                      <th className="px-4 py-3">Role</th>
+                      <th className="px-4 py-3">Account Status</th>
+                      <th className="px-4 py-3">Badges</th>
+                      <th className="px-4 py-3 text-right">Staff Role Control</th>
+                      <th className="px-4 py-3 text-right">Account Actions</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-white/5 text-slate-200">
+                    {filteredUsers.map((u) => (
+                      <tr key={u.id}>
+                        <td className="px-4 py-3">
+                          <div className="font-medium text-white">{u.profile.display_name}</div>
+                          <div className="text-[11px] text-slate-400">@{u.username}</div>
+                        </td>
+                        <td className="px-4 py-3 capitalize">{u.role}</td>
+                        <td className="px-4 py-3">
+                          <span
+                            className={`inline-block rounded px-2 py-0.5 text-[11px] capitalize ${
+                              u.account_status === 'banned'
+                                ? 'bg-red-500/20 text-red-300'
+                                : u.account_status === 'suspended'
+                                ? 'bg-amber-500/20 text-amber-300'
+                                : u.account_status === 'timed_out'
+                                ? 'bg-yellow-500/20 text-yellow-300'
+                                : 'bg-emerald-500/15 text-emerald-300'
+                            }`}
+                          >
+                            {u.account_status.replace('_', ' ')}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3">
+                          <BadgeStrip badges={u.badges} max={5} />
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          {u.role === 'owner' ? (
+                            <span className="text-amber-400 font-medium">Platform Owner</span>
+                          ) : u.role === 'moderator' ? (
+                            <button
+                              onClick={() => setStaffRole(u.id, 'user')}
+                              className="rounded border border-red-500/30 bg-red-500/10 px-2.5 py-1 text-[11px] text-red-300"
+                            >
+                              Demote to User
+                            </button>
+                          ) : (
+                            <button
+                              onClick={() => setStaffRole(u.id, 'moderator')}
+                              className="rounded bg-blue-600 px-2.5 py-1 text-[11px] text-white hover:bg-blue-500"
+                            >
+                              Promote to Moderator
+                            </button>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          {u.role === 'owner' ? (
+                            <span className="text-[11px] text-slate-500">Protected</span>
+                          ) : (
+                            <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                              {u.email_verified === 0 && (
+                                <button
+                                  type="button"
+                                  disabled={busyUserAction}
+                                  onClick={() => ownerVerifyUserEmail(u)}
+                                  className="inline-flex items-center gap-1 rounded border border-blue-500/30 bg-blue-500/15 px-2 py-1 text-[11px] text-blue-300 hover:bg-blue-500/25"
+                                >
+                                  <UserCheck className="w-3 h-3" /> Verify Email
+                                </button>
+                              )}
+                              {u.account_status !== 'active' && (
+                                <button
+                                  type="button"
+                                  disabled={busyUserAction}
+                                  onClick={() => ownerAccountRevoke(u)}
+                                  className="rounded border border-emerald-500/30 bg-emerald-500/15 px-2 py-1 text-[11px] text-emerald-300 hover:bg-emerald-500/25"
+                                >
+                                  Restore
+                                </button>
+                              )}
+                              {u.account_status !== 'suspended' && u.account_status !== 'banned' && (
+                                <button
+                                  type="button"
+                                  disabled={busyUserAction}
+                                  onClick={() => ownerAccountEnforce(u, 'suspension')}
+                                  className="inline-flex items-center gap-1 rounded border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-300 hover:bg-amber-500/20"
+                                >
+                                  <Clock className="w-3 h-3" /> Suspend
+                                </button>
+                              )}
+                              {u.account_status !== 'banned' && (
+                                <button
+                                  type="button"
+                                  disabled={busyUserAction}
+                                  onClick={() => ownerAccountEnforce(u, 'ban')}
+                                  className="inline-flex items-center gap-1 rounded border border-red-500/30 bg-red-500/10 px-2 py-1 text-[11px] text-red-300 hover:bg-red-500/20"
+                                >
+                                  <Ban className="w-3 h-3" /> Ban
+                                </button>
+                              )}
+                              {confirmDeleteUserId === u.id ? (
+                                <span className="inline-flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    disabled={busyUserAction}
+                                    onClick={() => ownerDeleteAccount(u)}
+                                    className="rounded bg-red-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-red-500"
+                                  >
+                                    Confirm Delete
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteUserId(null)}
+                                    className="rounded border border-white/10 px-2 py-1 text-[11px] text-slate-300 hover:text-white"
+                                  >
+                                    Cancel
+                                  </button>
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={busyUserAction}
+                                  onClick={() => setConfirmDeleteUserId(u.id)}
+                                  className="inline-flex items-center gap-1 rounded border border-red-500/30 bg-red-600/15 px-2 py-1 text-[11px] text-red-200 hover:bg-red-600/25"
+                                >
+                                  <Trash2 className="w-3 h-3" /> Delete
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         )}
@@ -635,6 +867,49 @@ export function OwnerControlPanel({
                 Save & Broadcast Settings
               </button>
             </form>
+
+            <div className="rounded-xl border border-white/10 bg-[#10131C] p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-display text-sm font-semibold text-white">Email Verification & Delivery</h3>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Provider:{' '}
+                    <strong className={emailStatus?.configured ? 'text-emerald-400 uppercase' : 'text-amber-300'}>
+                      {emailStatus?.configured ? emailStatus.provider : 'Not Configured'}
+                    </strong>{' '}
+                    · Sender: <span className="text-slate-300">{emailStatus?.fromAddress || 'Not configured'}</span>
+                  </p>
+                </div>
+              </div>
+              {!emailStatus?.configured && (
+                <div className="rounded-lg border border-amber-500/25 bg-amber-500/10 p-3 text-xs text-amber-200 space-y-1">
+                  <p className="font-medium">External inbox delivery is not configured yet.</p>
+                  <p className="text-amber-100/80">
+                    For security, verification codes are never displayed on screen. To deliver real verification emails to users&apos; inboxes, configure either SMTP secrets (
+                    <code className="font-mono">SMTP_HOST</code>, <code className="font-mono">SMTP_PORT</code>,{' '}
+                    <code className="font-mono">SMTP_USER</code>, <code className="font-mono">SMTP_PASS</code>) or{' '}
+                    <code className="font-mono">RESEND_API_KEY</code> (along with <code className="font-mono">RELAY_EMAIL_FROM</code> for the sender address).
+                  </p>
+                </div>
+              )}
+              <form onSubmit={sendOwnerTestEmail} className="flex flex-wrap items-center gap-2">
+                <input
+                  type="email"
+                  required
+                  value={testEmailTo}
+                  onChange={(e) => setTestEmailTo(e.target.value)}
+                  placeholder="Recipient email for delivery test..."
+                  className="flex-1 min-w-[220px] rounded-lg border border-white/10 bg-[#090B10] px-3 py-2 text-xs text-white"
+                />
+                <button
+                  type="submit"
+                  disabled={testingEmail}
+                  className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-500 disabled:opacity-50"
+                >
+                  {testingEmail ? 'Sending...' : 'Send Test Email'}
+                </button>
+              </form>
+            </div>
 
             <div className="rounded-xl border border-white/10 bg-[#10131C] p-6 space-y-3">
               <h3 className="font-display text-sm font-semibold text-white">Lost-Email Account Recovery Requests</h3>

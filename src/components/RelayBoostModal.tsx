@@ -1,6 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookmarkPlus,
+  Check,
+  History,
   Layers,
   Palette,
   Plus,
@@ -12,7 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../lib/api';
-import { AVATAR_DECORATIONS, ProfileCardSurface } from './AvatarAndBadge';
+import { AVATAR_DECORATIONS, ProfileCardSurface, ReportActionButton } from './AvatarAndBadge';
 import { ImageCropModal } from './ImageCropModal';
 import type { AuthUser, CustomAsset, ProfileThemeConfig, SavedTheme } from '../types';
 
@@ -305,6 +307,172 @@ export function RelayBoostModal({
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
+  const draftStorageKey = `relay_boost_draft_${currentUser.id}`;
+  const defaultThemeConfig = useMemo<ProfileThemeConfig>(
+    () => ({
+      primaryColor: '#3B82F6',
+      secondaryColor: '#0F172A',
+      accentColor: currentUser.profile.accent_color || '#3B82F6',
+      backgroundColor: '#10131C',
+      textColor: '#F8FAFC',
+      borderColor: '#334155',
+      gradientEnabled: false,
+      gradientColors: ['#3B82F6', '#8B5CF6'],
+      gradientAngle: 135,
+      opacity: 98,
+      intensity: 80,
+      bannerOverlay: 'none',
+      glowEffect: 'none',
+      borderEffect: 'none',
+      patternEffect: 'none',
+      cardLayout: 'standard',
+      statusStyle: 'subtle',
+      ...(currentUser.profile.theme_config || {}),
+    }),
+    [currentUser.profile]
+  );
+
+  const [pendingDraft, setPendingDraft] = useState<{
+    avatarUrl?: string;
+    bannerUrl?: string;
+    accentColor?: string;
+    theme?: AuthUser['profile']['profile_theme'];
+    decoration?: AuthUser['profile']['profile_decoration'];
+    effect?: AuthUser['profile']['profile_effect'];
+    animationsEnabled?: boolean;
+    chatBg?: string;
+    msgStyle?: AuthUser['profile']['message_style'];
+    customStatus?: string;
+    themeConfig?: ProfileThemeConfig;
+  } | null>(null);
+
+  const skipFirstDraftWriteRef = useRef(true);
+
+  const hasUnsavedChanges = useMemo(() => {
+    return (
+      avatarUrl !== (currentUser.profile.avatar_url || '') ||
+      bannerUrl !== (currentUser.profile.banner_url || '') ||
+      accentColor !== (currentUser.profile.accent_color || '#3B82F6') ||
+      theme !== (currentUser.profile.profile_theme || 'obsidian') ||
+      decoration !== (currentUser.profile.profile_decoration || 'none') ||
+      effect !== (currentUser.profile.profile_effect || 'none') ||
+      animationsEnabled !== (currentUser.profile.animations_enabled !== 0) ||
+      chatBg !== (currentUser.profile.chat_background || 'default') ||
+      msgStyle !== (currentUser.profile.message_style || 'cozy') ||
+      customStatus !== (currentUser.profile.custom_status || '') ||
+      JSON.stringify(themeConfig) !== JSON.stringify(defaultThemeConfig)
+    );
+  }, [
+    avatarUrl,
+    bannerUrl,
+    accentColor,
+    theme,
+    decoration,
+    effect,
+    animationsEnabled,
+    chatBg,
+    msgStyle,
+    customStatus,
+    themeConfig,
+    currentUser.profile,
+    defaultThemeConfig,
+  ]);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(draftStorageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          const differsFromServer =
+            (parsed.avatarUrl ?? '') !== (currentUser.profile.avatar_url || '') ||
+            (parsed.bannerUrl ?? '') !== (currentUser.profile.banner_url || '') ||
+            (parsed.accentColor ?? '#3B82F6') !== (currentUser.profile.accent_color || '#3B82F6') ||
+            (parsed.theme ?? 'obsidian') !== (currentUser.profile.profile_theme || 'obsidian') ||
+            (parsed.decoration ?? 'none') !== (currentUser.profile.profile_decoration || 'none') ||
+            (parsed.effect ?? 'none') !== (currentUser.profile.profile_effect || 'none') ||
+            (parsed.chatBg ?? 'default') !== (currentUser.profile.chat_background || 'default') ||
+            (parsed.msgStyle ?? 'cozy') !== (currentUser.profile.message_style || 'cozy') ||
+            (parsed.customStatus ?? '') !== (currentUser.profile.custom_status || '') ||
+            JSON.stringify(parsed.themeConfig || {}) !== JSON.stringify(defaultThemeConfig);
+          if (differsFromServer) {
+            setPendingDraft(parsed);
+          } else {
+            localStorage.removeItem(draftStorageKey);
+          }
+        }
+      }
+    } catch {}
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftStorageKey]);
+
+  useEffect(() => {
+    if (skipFirstDraftWriteRef.current) {
+      skipFirstDraftWriteRef.current = false;
+      return;
+    }
+    try {
+      if (hasUnsavedChanges) {
+        localStorage.setItem(
+          draftStorageKey,
+          JSON.stringify({
+            avatarUrl,
+            bannerUrl,
+            accentColor,
+            theme,
+            decoration,
+            effect,
+            animationsEnabled,
+            chatBg,
+            msgStyle,
+            customStatus,
+            themeConfig,
+          })
+        );
+      } else {
+        localStorage.removeItem(draftStorageKey);
+      }
+    } catch {}
+  }, [
+    draftStorageKey,
+    hasUnsavedChanges,
+    avatarUrl,
+    bannerUrl,
+    accentColor,
+    theme,
+    decoration,
+    effect,
+    animationsEnabled,
+    chatBg,
+    msgStyle,
+    customStatus,
+    themeConfig,
+  ]);
+
+  const clearDraft = () => {
+    setPendingDraft(null);
+    try {
+      localStorage.removeItem(draftStorageKey);
+    } catch {}
+  };
+
+  const restoreDraft = () => {
+    if (!pendingDraft) return;
+    if (pendingDraft.avatarUrl !== undefined) setAvatarUrl(pendingDraft.avatarUrl);
+    if (pendingDraft.bannerUrl !== undefined) setBannerUrl(pendingDraft.bannerUrl);
+    if (pendingDraft.accentColor !== undefined) setAccentColor(pendingDraft.accentColor);
+    if (pendingDraft.theme !== undefined) setTheme(pendingDraft.theme);
+    if (pendingDraft.decoration !== undefined) setDecoration(pendingDraft.decoration);
+    if (pendingDraft.effect !== undefined) setEffect(pendingDraft.effect);
+    if (pendingDraft.animationsEnabled !== undefined) setAnimationsEnabled(pendingDraft.animationsEnabled);
+    if (pendingDraft.chatBg !== undefined) setChatBg(pendingDraft.chatBg);
+    if (pendingDraft.msgStyle !== undefined) setMsgStyle(pendingDraft.msgStyle);
+    if (pendingDraft.customStatus !== undefined) setCustomStatus(pendingDraft.customStatus);
+    if (pendingDraft.themeConfig) setThemeConfig((prev) => ({ ...prev, ...pendingDraft.themeConfig }));
+    setPendingDraft(null);
+    setNotice('Restored your unsaved profile look draft into live preview.');
+  };
+
   useEffect(() => {
     api<{ themes: SavedTheme[] }>('/auth/themes')
       .then((r) => setSavedThemes(r.themes || []))
@@ -322,16 +490,51 @@ export function RelayBoostModal({
       profile_decoration: decoration as any,
       profile_effect: effect as any,
       animations_enabled: animationsEnabled ? 1 : 0,
+      chat_background: chatBg,
+      message_style: msgStyle,
       custom_status: customStatus,
       theme_config: themeConfig,
     },
+  };
+
+  const syncStatesFromUser = (u: AuthUser) => {
+    setAvatarUrl(u.profile.avatar_url || '');
+    setBannerUrl(u.profile.banner_url || '');
+    setAccentColor(u.profile.accent_color || '#3B82F6');
+    setTheme(u.profile.profile_theme || 'obsidian');
+    setDecoration(u.profile.profile_decoration || 'none');
+    setEffect(u.profile.profile_effect || 'none');
+    setAnimationsEnabled(u.profile.animations_enabled !== 0);
+    setChatBg(u.profile.chat_background || 'default');
+    setMsgStyle(u.profile.message_style || 'cozy');
+    setCustomStatus(u.profile.custom_status || '');
+    setThemeConfig({
+      primaryColor: '#3B82F6',
+      secondaryColor: '#0F172A',
+      accentColor: u.profile.accent_color || '#3B82F6',
+      backgroundColor: '#10131C',
+      textColor: '#F8FAFC',
+      borderColor: '#334155',
+      gradientEnabled: false,
+      gradientColors: ['#3B82F6', '#8B5CF6'],
+      gradientAngle: 135,
+      opacity: 98,
+      intensity: 80,
+      bannerOverlay: 'none',
+      glowEffect: 'none',
+      borderEffect: 'none',
+      patternEffect: 'none',
+      cardLayout: 'standard',
+      statusStyle: 'subtle',
+      ...(u.profile.theme_config || {}),
+    });
   };
 
   const saveBoost = async () => {
     setSaving(true);
     setNotice(null);
     try {
-      const res = await api<{ user: AuthUser }>('/auth/profile', {
+      const res = await api<{ user: AuthUser; themes?: SavedTheme[] }>('/auth/profile', {
         method: 'PATCH',
         body: JSON.stringify({
           avatar_url: avatarUrl,
@@ -349,7 +552,9 @@ export function RelayBoostModal({
         }),
       });
       onUserUpdated(res.user);
-      setNotice('Relay Boost customisation saved permanently.');
+      if (res.themes) setSavedThemes(res.themes);
+      clearDraft();
+      setNotice('Profile look saved permanently and synced across Relay.');
     } catch (err: any) {
       setNotice(err.message);
     } finally {
@@ -361,34 +566,12 @@ export function RelayBoostModal({
     setSaving(true);
     setNotice(null);
     try {
-      const res = await api<{ user: AuthUser }>('/auth/profile/reset', { method: 'POST' });
+      const res = await api<{ user: AuthUser; themes?: SavedTheme[] }>('/auth/profile/reset', { method: 'POST' });
       onUserUpdated(res.user);
-      setTheme('obsidian');
-      setAccentColor('#3B82F6');
-      setDecoration('none');
-      setEffect('none');
-      setChatBg('default');
-      setMsgStyle('cozy');
-      setThemeConfig({
-        primaryColor: '#3B82F6',
-        secondaryColor: '#0F172A',
-        accentColor: '#3B82F6',
-        backgroundColor: '#10131C',
-        textColor: '#F8FAFC',
-        borderColor: '#334155',
-        gradientEnabled: false,
-        gradientColors: ['#3B82F6', '#8B5CF6'],
-        gradientAngle: 135,
-        opacity: 98,
-        intensity: 80,
-        bannerOverlay: 'none',
-        glowEffect: 'none',
-        borderEffect: 'none',
-        patternEffect: 'none',
-        cardLayout: 'standard',
-        statusStyle: 'subtle',
-      });
-      setNotice('Appearance reset to Obsidian defaults.');
+      syncStatesFromUser(res.user);
+      if (res.themes) setSavedThemes(res.themes);
+      clearDraft();
+      setNotice('Reset to Obsidian defaults. Your previous look was automatically backed up in Saved Profile Looks.');
     } catch (err: any) {
       setNotice(err.message);
     } finally {
@@ -409,23 +592,57 @@ export function RelayBoostModal({
           profile_decoration: decoration,
           profile_effect: effect,
           theme_config: themeConfig,
+          avatar_url: avatarUrl,
+          banner_url: bannerUrl,
+          chat_background: chatBg,
+          message_style: msgStyle,
+          animations_enabled: animationsEnabled,
+          display_name: currentUser.profile.display_name,
+          bio: currentUser.profile.bio,
+          custom_status: customStatus,
         }),
       });
-      setSavedThemes((prev) => [res.theme, ...prev]);
+      setSavedThemes((prev) => [res.theme, ...prev.filter((t) => t.id !== res.theme.id)]);
       setThemeNameInput('');
-      setNotice(`Saved custom theme "${res.theme.name}".`);
+      setNotice(`Saved full profile look "${res.theme.name}".`);
     } catch (err: any) {
       setNotice(err.message);
     }
   };
 
-  const applySavedTheme = (st: SavedTheme) => {
+  const previewSavedTheme = (st: SavedTheme) => {
     setTheme(st.profile_theme as any);
     setAccentColor(st.accent_color);
     setDecoration(st.profile_decoration as any);
     setEffect(st.profile_effect as any);
+    if (st.avatar_url !== undefined) setAvatarUrl(st.avatar_url);
+    if (st.banner_url !== undefined) setBannerUrl(st.banner_url);
+    if (st.chat_background) setChatBg(st.chat_background);
+    if (st.message_style) setMsgStyle(st.message_style);
+    if (st.animations_enabled !== undefined) setAnimationsEnabled(st.animations_enabled !== 0);
+    if (st.custom_status !== undefined) setCustomStatus(st.custom_status);
     setThemeConfig((prev) => ({ ...prev, ...(st.theme_config || {}) }));
-    setNotice(`Loaded "${st.name}" into live preview.`);
+    setNotice(`Loaded "${st.name}" into live preview. Click "Save Relay Boost Settings" to apply.`);
+  };
+
+  const applyAndSaveLook = async (st: SavedTheme) => {
+    setSaving(true);
+    setNotice(null);
+    try {
+      const res = await api<{ user: AuthUser; themes: SavedTheme[] }>(`/auth/themes/${st.id}/apply`, {
+        method: 'POST',
+        body: JSON.stringify({ includeIdentity: false }),
+      });
+      onUserUpdated(res.user);
+      syncStatesFromUser(res.user);
+      if (res.themes) setSavedThemes(res.themes);
+      clearDraft();
+      setNotice(`Applied and saved "${st.name}" permanently.`);
+    } catch (err: any) {
+      setNotice(err.message);
+    } finally {
+      setSaving(false);
+    }
   };
 
   const deleteSavedTheme = async (id: number) => {
@@ -519,6 +736,31 @@ export function RelayBoostModal({
         <div className="flex-1 overflow-y-auto grid grid-cols-1 lg:grid-cols-12 gap-6 p-6">
           {/* Controls Column */}
           <div className="lg:col-span-7 space-y-5">
+            {pendingDraft && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
+                <span className="flex items-center gap-1.5">
+                  <History className="w-3.5 h-3.5 shrink-0" />
+                  You have an unsaved profile look draft from an earlier edit.
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={restoreDraft}
+                    className="rounded-md bg-amber-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950 hover:bg-amber-400"
+                  >
+                    Restore Draft
+                  </button>
+                  <button
+                    type="button"
+                    onClick={clearDraft}
+                    className="rounded-md border border-white/15 px-2.5 py-1 text-[11px] text-slate-300 hover:bg-white/10"
+                  >
+                    Discard
+                  </button>
+                </div>
+              </div>
+            )}
+
             {notice && (
               <div className="rounded-lg border border-blue-500/30 bg-blue-500/10 px-3.5 py-2 text-xs text-blue-200">
                 {notice}
@@ -564,21 +806,63 @@ export function RelayBoostModal({
                 </div>
 
                 {savedThemes.length > 0 && (
-                  <div className="border-t border-white/10 pt-4 space-y-2">
-                    <h4 className="text-xs font-semibold text-slate-300">Your Saved Themes</h4>
-                    <div className="flex flex-wrap gap-2">
+                  <div className="border-t border-white/10 pt-4 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-xs font-semibold text-slate-300">Saved Profile Looks & Backups</h4>
+                      <span className="text-[11px] text-slate-500">Remembers avatar, banner, colours & layout</span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       {savedThemes.map((st) => (
                         <div
                           key={st.id}
-                          className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-[#090B10] px-3 py-1.5 text-xs"
+                          className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#090B10] p-2.5 text-xs"
                         >
-                          <span className="w-3 h-3 rounded-full" style={{ backgroundColor: st.accent_color }} />
-                          <button type="button" onClick={() => applySavedTheme(st)} className="text-white hover:underline">
-                            {st.name}
-                          </button>
-                          <button type="button" onClick={() => deleteSavedTheme(st.id)} className="text-slate-500 hover:text-red-400">
-                            <Trash2 className="w-3 h-3" />
-                          </button>
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span
+                              className="w-5 h-5 rounded-md border border-white/15 shrink-0"
+                              style={{ backgroundColor: st.accent_color }}
+                            />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-medium text-white truncate">{st.name}</span>
+                                {st.is_autosave === 1 && (
+                                  <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-300 shrink-0">
+                                    Auto-Saved
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[10px] text-slate-500 capitalize truncate">
+                                {st.profile_theme} · {st.profile_decoration !== 'none' ? st.profile_decoration : 'classic'}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => previewSavedTheme(st)}
+                              className="rounded-md border border-white/10 px-2 py-1 text-[11px] text-slate-300 hover:bg-white/10"
+                              title="Load into live preview"
+                            >
+                              Preview
+                            </button>
+                            <button
+                              type="button"
+                              disabled={saving}
+                              onClick={() => applyAndSaveLook(st)}
+                              className="inline-flex items-center gap-1 rounded-md bg-blue-600/25 border border-blue-500/40 px-2 py-1 text-[11px] font-medium text-blue-200 hover:bg-blue-600/40"
+                              title="Apply and save immediately"
+                            >
+                              <Check className="w-3 h-3" /> Apply
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => deleteSavedTheme(st.id)}
+                              className="rounded p-1 text-slate-500 hover:text-red-400"
+                              title="Delete saved look"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -725,20 +1009,20 @@ export function RelayBoostModal({
                   )}
                 </div>
 
-                {/* Save Named Theme */}
+                {/* Save Named Look */}
                 <form onSubmit={handleSaveThemePreset} className="flex items-center gap-2">
                   <input
                     type="text"
                     value={themeNameInput}
                     onChange={(e) => setThemeNameInput(e.target.value)}
-                    placeholder="Save this colour mix as a named theme..."
+                    placeholder="Save this full profile look (banner, colours, frame)..."
                     className="flex-1 rounded-lg border border-white/10 bg-[#090B10] px-3 py-2 text-xs text-white"
                   />
                   <button
                     type="submit"
                     className="inline-flex items-center gap-1.5 rounded-lg border border-blue-500/40 bg-blue-600/20 px-3 py-2 text-xs font-medium text-blue-200 hover:bg-blue-600/30"
                   >
-                    <BookmarkPlus className="w-3.5 h-3.5" /> Save Theme
+                    <BookmarkPlus className="w-3.5 h-3.5" /> Save Look
                   </button>
                 </form>
               </div>
@@ -1057,6 +1341,104 @@ export function RelayBoostModal({
                     className="accent-blue-500"
                   />
                 </label>
+
+                <div className="rounded-xl border border-white/10 bg-[#090B10] p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-xs font-semibold text-white">Report Button Appearance</h4>
+                      <p className="text-[11px] text-slate-400">Customise how the Report button looks and sits on profile cards.</p>
+                    </div>
+                    <ReportActionButton config={themeConfig.reportButton} compact />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">Style</label>
+                      <select
+                        value={themeConfig.reportButton?.variant || 'outlined'}
+                        onChange={(e) =>
+                          setThemeConfig({
+                            ...themeConfig,
+                            reportButton: { ...(themeConfig.reportButton || {}), variant: e.target.value as any },
+                          })
+                        }
+                        className="w-full rounded-lg border border-white/10 bg-[#10131C] px-2.5 py-1.5 text-xs text-white"
+                      >
+                        <option value="outlined">Outlined</option>
+                        <option value="soft">Soft Tint</option>
+                        <option value="solid">Solid Fill</option>
+                        <option value="minimal">Minimal</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">Position</label>
+                      <select
+                        value={themeConfig.reportButton?.placement || 'footer'}
+                        onChange={(e) =>
+                          setThemeConfig({
+                            ...themeConfig,
+                            reportButton: { ...(themeConfig.reportButton || {}), placement: e.target.value as any },
+                          })
+                        }
+                        className="w-full rounded-lg border border-white/10 bg-[#10131C] px-2.5 py-1.5 text-xs text-white"
+                      >
+                        <option value="footer">Bottom Bar (Pinned)</option>
+                        <option value="header">Top Actions Row</option>
+                        <option value="both">Both Top & Bottom</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">Button Colour</label>
+                      <div className="flex items-center gap-2 rounded-lg border border-white/10 bg-[#10131C] px-2.5 py-1">
+                        <input
+                          type="color"
+                          value={themeConfig.reportButton?.color || '#EF4444'}
+                          onChange={(e) =>
+                            setThemeConfig({
+                              ...themeConfig,
+                              reportButton: { ...(themeConfig.reportButton || {}), color: e.target.value },
+                            })
+                          }
+                          className="h-5 w-7 rounded border border-white/10 bg-transparent cursor-pointer"
+                        />
+                        <span className="font-mono text-[11px] text-slate-300">
+                          {(themeConfig.reportButton?.color || '#EF4444').toUpperCase()}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">Custom Label</label>
+                      <input
+                        type="text"
+                        maxLength={24}
+                        value={themeConfig.reportButton?.label ?? 'Report Account'}
+                        onChange={(e) =>
+                          setThemeConfig({
+                            ...themeConfig,
+                            reportButton: { ...(themeConfig.reportButton || {}), label: e.target.value },
+                          })
+                        }
+                        placeholder="Report Account"
+                        className="w-full rounded-lg border border-white/10 bg-[#10131C] px-2.5 py-1.5 text-xs text-white"
+                      />
+                    </div>
+                    <label className="flex items-center justify-between self-end rounded-lg border border-white/10 bg-[#10131C] px-3 py-1.5 text-xs text-slate-200 cursor-pointer">
+                      <span>Show Flag Icon</span>
+                      <input
+                        type="checkbox"
+                        checked={themeConfig.reportButton?.showIcon !== false}
+                        onChange={(e) =>
+                          setThemeConfig({
+                            ...themeConfig,
+                            reportButton: { ...(themeConfig.reportButton || {}), showIcon: e.target.checked },
+                          })
+                        }
+                        className="accent-blue-500"
+                      />
+                    </label>
+                  </div>
+                </div>
               </div>
             )}
           </div>
@@ -1085,13 +1467,42 @@ export function RelayBoostModal({
               )}
             </ProfileCardSurface>
 
+            <form onSubmit={handleSaveThemePreset} className="flex items-center gap-2">
+              <input
+                type="text"
+                value={themeNameInput}
+                onChange={(e) => setThemeNameInput(e.target.value)}
+                placeholder="Save current look to library (e.g. Midnight Neon)..."
+                className="flex-1 rounded-lg border border-white/10 bg-[#090B10] px-3 py-2 text-xs text-white placeholder-slate-500"
+              />
+              <button
+                type="submit"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-white/10 whitespace-nowrap"
+              >
+                <BookmarkPlus className="w-3.5 h-3.5 text-blue-400" /> Save Look
+              </button>
+            </form>
+
+            {savedThemes.length > 0 && studioMode !== 'presets' && (
+              <div className="flex items-center justify-between text-[11px] text-slate-400 px-0.5">
+                <span>{savedThemes.length} saved {savedThemes.length === 1 ? 'look' : 'looks'} in your library</span>
+                <button
+                  type="button"
+                  onClick={() => setStudioMode('presets')}
+                  className="text-blue-400 hover:underline font-medium"
+                >
+                  View Saved Looks
+                </button>
+              </div>
+            )}
+
             <div className="flex gap-2.5">
               <button
                 type="button"
                 onClick={onClose}
                 className="rounded-lg border border-white/10 px-4 py-2.5 text-xs font-medium text-slate-300 hover:bg-white/5"
               >
-                Cancel
+                Close
               </button>
               <button
                 type="button"
@@ -1111,11 +1522,23 @@ export function RelayBoostModal({
           file={cropJob.file}
           mode={cropJob.mode}
           onClose={() => setCropJob(null)}
-          onUploaded={(url) => {
-            if (cropJob.mode === 'avatar') setAvatarUrl(url);
-            else setBannerUrl(url);
+          onUploaded={async (url) => {
+            const mode = cropJob.mode;
             setCropJob(null);
-            setNotice(`Uploaded ${cropJob.mode} image. Click "Save Relay Boost Settings" to persist permanently.`);
+            if (mode === 'avatar') setAvatarUrl(url);
+            else setBannerUrl(url);
+            try {
+              const payload = mode === 'avatar' ? { avatar_url: url } : { banner_url: url };
+              const res = await api<{ user: AuthUser; themes?: SavedTheme[] }>('/auth/profile', {
+                method: 'PATCH',
+                body: JSON.stringify(payload),
+              });
+              onUserUpdated(res.user);
+              if (res.themes) setSavedThemes(res.themes);
+              setNotice(`Uploaded and saved your ${mode === 'avatar' ? 'profile picture' : 'profile banner'} permanently.`);
+            } catch {
+              setNotice(`Uploaded ${mode} image. Click "Save Relay Boost Settings" to persist permanently.`);
+            }
           }}
         />
       )}

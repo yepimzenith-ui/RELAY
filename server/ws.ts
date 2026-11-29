@@ -284,6 +284,28 @@ class RealtimeHub {
     return (this.userSockets.get(userId)?.size || 0) > 0;
   }
 
+  broadcastUserProfileUpdate(userId: number) {
+    const user = hydratePublicUser(userId, this.getOnlineUserIds());
+    if (!user) return;
+
+    for (const [room, roomMap] of this.voiceRooms.entries()) {
+      const vp = roomMap.get(userId);
+      if (vp) {
+        vp.display_name = user.profile.display_name;
+        vp.avatar_url = user.profile.avatar_url;
+        this.broadcastVoiceState(room);
+      }
+    }
+
+    this.broadcastAll('profile:updated', { user });
+    this.broadcastAll('presence:update', {
+      user_id: userId,
+      is_online: user.is_online,
+      status_presence: user.status_presence,
+      custom_status: user.profile.custom_status,
+    });
+  }
+
   sendToUser(userId: number, type: string, payload: unknown) {
     const sockets = this.userSockets.get(userId);
     if (!sockets) return;
@@ -292,6 +314,16 @@ class RealtimeHub {
       if (s.readyState === WebSocket.OPEN) {
         s.send(data);
       }
+    }
+  }
+
+  disconnectUser(userId: number, reason = 'Account unavailable') {
+    const sockets = this.userSockets.get(userId);
+    if (!sockets) return;
+    for (const s of Array.from(sockets)) {
+      try {
+        s.close(4001, reason);
+      } catch {}
     }
   }
 
