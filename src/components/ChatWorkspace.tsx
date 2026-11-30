@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Ban,
   Check,
   CheckCheck,
   Clock,
@@ -27,7 +28,7 @@ import {
 } from 'lucide-react';
 import { api, uploadFile } from '../lib/api';
 import { formatLocalizedDateTime, formatLocalizedTime } from '../lib/time';
-import { BadgeStrip, ProfileCardSurface, RelayAvatar } from './AvatarAndBadge';
+import { applyViewerUserOverride, BadgeStrip, BlockActionButton, ProfileCardSurface, RelayAvatar } from './AvatarAndBadge';
 import { EmojiPicker, searchShortcodeEmojis } from './EmojiPicker';
 import type {
   Attachment,
@@ -96,6 +97,8 @@ export function ChatWorkspace({
   onStartVoiceCall,
   onReportMessage,
   canDeleteAnyMessage,
+  blockedUserIds = [],
+  onToggleBlock,
 }: {
   currentUser: AuthUser;
   community?: Community | null;
@@ -115,6 +118,8 @@ export function ChatWorkspace({
   onStartVoiceCall?: (user: PublicUser) => void;
   onReportMessage: (msg: Message) => void;
   canDeleteAnyMessage: boolean;
+  blockedUserIds?: number[];
+  onToggleBlock?: (userId: number, block: boolean) => Promise<void> | void;
 }) {
   const [draft, setDraft] = useState('');
   const [replyTo, setReplyTo] = useState<Message | null>(null);
@@ -153,7 +158,11 @@ export function ChatWorkspace({
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<Message[]>([]);
   const [reactTargetId, setReactTargetId] = useState<number | null>(null);
+  const [revealedBlockedIds, setRevealedBlockedIds] = useState<Record<number, boolean>>({});
+  const blockedIdSet = useMemo(() => new Set(blockedUserIds), [blockedUserIds]);
   const [panelUser, setPanelUser] = useState<PublicUser | null>(null);
+  const [panelBusy, setPanelBusy] = useState(false);
+  const [panelFeedback, setPanelFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const streamRef = useRef<HTMLDivElement>(null);
@@ -169,6 +178,7 @@ export function ChatWorkspace({
 
   useEffect(() => {
     setPanelUser(null);
+    setPanelFeedback(null);
     setPendingSlashConfirm(null);
     setEphemeralCard(null);
     setSlashNotice(null);
@@ -520,6 +530,27 @@ export function ChatWorkspace({
     if (sending) return;
     if (!opts && !draft.trim() && attachments.length === 0) return;
 
+    if (conversation?.type === 'dm') {
+      const dmBlocked =
+        conversation.dm_block_state && conversation.dm_block_state !== 'none'
+          ? conversation.dm_block_state
+          : otherDmUser && blockedIdSet.has(otherDmUser.id)
+          ? 'blocked_by_me'
+          : 'none';
+      if (dmBlocked === 'blocked_by_me') {
+        setError(
+          `Message blocked: You have blocked @${otherDmUser?.username || 'this user'}. Unblock them to send or receive messages.`
+        );
+        return;
+      }
+      if (dmBlocked === 'blocked_by_other') {
+        setError(
+          `Message not delivered: @${otherDmUser?.username || 'This user'} has blocked direct messages with you.`
+        );
+        return;
+      }
+    }
+
     if (!opts && draft.trim().startsWith('/') && attachments.length === 0) {
       setSending(true);
       try {
@@ -767,6 +798,22 @@ export function ChatWorkspace({
   const otherDmUser: PublicUser | undefined =
     conversation?.type === 'dm' ? conversation.participants.find((p) => p.id !== currentUser.id) : undefined;
 
+  const dmBlockState: 'none' | 'blocked_by_me' | 'blocked_by_other' =
+    conversation?.type === 'dm'
+      ? conversation.dm_block_state && conversation.dm_block_state !== 'none'
+        ? conversation.dm_block_state
+        : otherDmUser && blockedIdSet.has(otherDmUser.id)
+        ? 'blocked_by_me'
+        : 'none'
+      : 'none';
+
+  const displayOtherDmUser = useMemo(() => {
+    if (!otherDmUser) return undefined;
+    const vo = currentUser.profile.theme_config?.viewerOverrides?.[String(otherDmUser.id)];
+    const bs = currentUser.profile.theme_config?.blockSettings;
+    return applyViewerUserOverride(otherDmUser, vo, blockedIdSet.has(otherDmUser.id), bs);
+  }, [otherDmUser, currentUser.profile.theme_config, blockedIdSet]);
+
   const latestOwnMsg = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
       if (messages[i].author_id === currentUser.id) return messages[i];
@@ -787,13 +834,17 @@ export function ChatWorkspace({
   const livePanelUser = useMemo(() => {
     if (!panelUser) return null;
     if (panelUser.id === currentUser.id) return currentUser;
-    const fromConv = conversation?.participants.find((p) => p.id === panelUser.id);
-    if (fromConv) return fromConv;
-    const fromMembers = communityMembers.find((m) => m.user_id === panelUser.id)?.user;
-    if (fromMembers) return fromMembers;
-    const fromMsg = messages.find((m) => m.author_id === panelUser.id)?.author;
-    return fromMsg || panelUser;
-  }, [panelUser, currentUser, conversation?.participants, communityMembers, messages]);
+    const baseUser =
+      conversation?.participants.find((p) => p.id === panelUser.id) ||
+      communityMembers.find((m) => m.user_id === panelUser.id)?.user ||
+      messages.find((m) => m.author_id === panelUser.id)?.author ||
+      panelUser;
+
+    const vo = currentUser.profile.theme_config?.viewerOverrides?.[String(baseUser.id)];
+    const bs = currentUser.profile.theme_config?.blockSettings;
+    const isBlocked = blockedIdSet.has(baseUser.id);
+    return applyViewerUserOverride(baseUser, vo, isBlocked, bs);
+  }, [panelUser, currentUser, conversation?.participants, communityMembers, messages, blockedIdSet]);
 
   return (
     <div className={`flex flex-1 min-h-0 ${bgClass}`}>
@@ -825,14 +876,21 @@ export function ChatWorkspace({
                 </span>
               )}
             </>
-          ) : otherDmUser ? (
+          ) : otherDmUser && displayOtherDmUser ? (
             <>
-              <RelayAvatar user={otherDmUser} size="xs" />
+              <button
+                type="button"
+                onClick={() => onOpenProfile(otherDmUser.id)}
+                title={`View @${otherDmUser.username}'s full profile`}
+                className="rounded-full ring-2 ring-transparent hover:ring-blue-500/60 transition-all shrink-0"
+              >
+                <RelayAvatar user={displayOtherDmUser} size="xs" />
+              </button>
               <button
                 onClick={() => setPanelUser((prev) => (prev?.id === otherDmUser.id ? null : otherDmUser))}
                 className="font-display text-sm font-semibold text-white hover:underline truncate"
               >
-                {otherDmUser.profile.display_name}
+                {displayOtherDmUser.profile.display_name}
               </button>
               <span className="text-xs text-slate-500 hidden sm:inline">@{otherDmUser.username}</span>
             </>
@@ -905,7 +963,13 @@ export function ChatWorkspace({
               {pinnedMessages.map((pm) => (
                 <div key={pm.id} className="rounded-lg border border-white/10 bg-[#0C0E15] p-2.5 text-xs">
                   <div className="flex items-center justify-between text-slate-400 mb-1">
-                    <span className="font-medium text-white">{pm.author.profile.display_name}</span>
+                    <button
+                      type="button"
+                      onClick={() => onOpenProfile(pm.author.id)}
+                      className="font-medium text-white hover:underline"
+                    >
+                      {pm.author.profile.display_name}
+                    </button>
                     <span className="font-mono tabular-nums">
                       {formatLocalizedDateTime(pm.created_at, currentUser.timezone, currentUser.locale, {
                         locale: currentUser.locale,
@@ -945,7 +1009,13 @@ export function ChatWorkspace({
               {searchResults.map((sr) => (
                 <div key={sr.id} className="rounded-lg border border-white/10 bg-[#0C0E15] p-2.5 text-xs">
                   <div className="flex items-center justify-between text-slate-400 mb-0.5">
-                    <span className="font-medium text-white">{sr.author.profile.display_name}</span>
+                    <button
+                      type="button"
+                      onClick={() => onOpenProfile(sr.author.id)}
+                      className="font-medium text-white hover:underline"
+                    >
+                      {sr.author.profile.display_name}
+                    </button>
                     <span className="font-mono tabular-nums">
                       {formatLocalizedDateTime(sr.created_at, currentUser.timezone, currentUser.locale, {
                         locale: currentUser.locale,
@@ -999,6 +1069,44 @@ export function ChatWorkspace({
         ) : (
           messages.map((msg) => {
             const isOwn = msg.author_id === currentUser.id;
+            const authorOverride = !isOwn
+              ? currentUser.profile.theme_config?.viewerOverrides?.[String(msg.author_id)]
+              : undefined;
+            const hideBlockedMsgs = Boolean(currentUser.profile.theme_config?.blockSettings?.hideBlockedMessages);
+            const shouldCollapseMsg =
+              !isOwn &&
+              !revealedBlockedIds[msg.id] &&
+              ((hideBlockedMsgs && blockedIdSet.has(msg.author_id)) || Boolean(authorOverride?.previewAsBlocked));
+
+            if (shouldCollapseMsg) {
+              return (
+                <div
+                  key={msg.id}
+                  className="flex items-center justify-between gap-3 rounded-lg border border-white/5 bg-white/[0.02] px-3 py-1.5 text-[11px] text-slate-400"
+                >
+                  <span>
+                    Message hidden (Only for you — @{msg.author.username})
+                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => onOpenProfile(msg.author.id)}
+                      className="text-slate-300 hover:text-white underline"
+                    >
+                      Block &amp; View Settings
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRevealedBlockedIds((prev) => ({ ...prev, [msg.id]: true }))}
+                      className="text-blue-400 hover:underline"
+                    >
+                      Show
+                    </button>
+                  </div>
+                </div>
+              );
+            }
+
             const timePrefs = {
               locale: currentUser.locale,
               dateFormat: currentUser.profile.date_format,
@@ -1006,6 +1114,14 @@ export function ChatWorkspace({
             };
             const localTime = formatLocalizedTime(msg.created_at, currentUser.timezone, currentUser.locale, timePrefs);
             const fullTime = formatLocalizedDateTime(msg.created_at, currentUser.timezone, currentUser.locale, timePrefs);
+            const displayAuthor = isOwn
+              ? msg.author
+              : applyViewerUserOverride(
+                  msg.author,
+                  authorOverride,
+                  blockedIdSet.has(msg.author_id),
+                  currentUser.profile.theme_config?.blockSettings
+                );
 
             return (
               <div
@@ -1016,7 +1132,7 @@ export function ChatWorkspace({
               >
                 {density !== 'compact' && (
                   <button onClick={() => onOpenProfile(msg.author.id)} className="mt-0.5 shrink-0">
-                    <RelayAvatar user={msg.author} size="sm" showPresence={false} />
+                    <RelayAvatar user={displayAuthor} size="sm" showPresence={false} />
                   </button>
                 )}
 
@@ -1034,9 +1150,9 @@ export function ChatWorkspace({
                       onClick={() => onOpenProfile(msg.author.id)}
                       className="text-sm font-semibold text-white hover:underline"
                     >
-                      {msg.author.profile.display_name}
+                      {displayAuthor.profile.display_name}
                     </button>
-                    <BadgeStrip badges={msg.author.badges} max={3} />
+                    <BadgeStrip badges={displayAuthor.badges} max={3} />
                     <span
                       title={fullTime}
                       className="font-mono tabular-nums text-[11px] text-slate-500"
@@ -1283,6 +1399,35 @@ export function ChatWorkspace({
 
       {/* Composer */}
       <div className="relative px-4 sm:px-6 pb-4 pt-1">
+        {dmBlockState !== 'none' && (
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-500/35 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-200">
+            <div className="flex items-center gap-2 min-w-0">
+              <Ban className="w-4 h-4 text-red-400 shrink-0" />
+              <span>
+                {dmBlockState === 'blocked_by_me'
+                  ? `You blocked @${otherDmUser?.username || 'this user'}. Neither of you can send or receive direct messages until unblocked.`
+                  : `@${otherDmUser?.username || 'This user'} has blocked direct messages with you. You cannot send messages here.`}
+              </span>
+            </div>
+            {dmBlockState === 'blocked_by_me' && otherDmUser && onToggleBlock && (
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await onToggleBlock(otherDmUser.id, false);
+                    setError(null);
+                  } catch (err: any) {
+                    setError(err?.message || 'Could not unblock user.');
+                  }
+                }}
+                className="rounded-lg border border-amber-500/40 bg-amber-500/20 px-2.5 py-1 text-[11px] font-medium text-amber-100 hover:bg-amber-500/30 shrink-0"
+              >
+                Unblock
+              </button>
+            )}
+          </div>
+        )}
+
         {error && (
           <div className="mb-2 flex items-center justify-between rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
             <span>{error}</span>
@@ -1747,9 +1892,52 @@ export function ChatWorkspace({
                 >
                   Full Profile
                 </button>
+                {onToggleBlock && livePanelUser.id !== currentUser.id && (
+                  <BlockActionButton
+                    config={
+                      currentUser.profile.theme_config?.viewerOverrides?.[String(livePanelUser.id)]?.blockButton ||
+                      currentUser.profile.theme_config?.blockButton
+                    }
+                    isBlocked={blockedIdSet.has(livePanelUser.id)}
+                    disabled={panelBusy}
+                    compact
+                    onClick={async () => {
+                      const nextBlock = !blockedIdSet.has(livePanelUser.id);
+                      setPanelBusy(true);
+                      setPanelFeedback(null);
+                      try {
+                        await onToggleBlock(livePanelUser.id, nextBlock);
+                        setPanelFeedback({
+                          type: 'ok',
+                          text: nextBlock
+                            ? `Blocked @${livePanelUser.username}. Hidden on your side.`
+                            : `Unblocked @${livePanelUser.username}.`,
+                        });
+                      } catch (err: any) {
+                        setPanelFeedback({
+                          type: 'err',
+                          text: err?.message || 'Could not update block state.',
+                        });
+                      } finally {
+                        setPanelBusy(false);
+                      }
+                    }}
+                  />
+                )}
               </div>
             }
           >
+            {panelFeedback && (
+              <div
+                className={`mb-2 rounded-lg border px-2.5 py-1.5 text-[11px] ${
+                  panelFeedback.type === 'ok'
+                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
+                    : 'border-red-500/30 bg-red-500/10 text-red-200'
+                }`}
+              >
+                {panelFeedback.text}
+              </div>
+            )}
             <div className="text-[11px] text-slate-400">
               Member since{' '}
               {formatLocalizedDateTime(livePanelUser.created_at, currentUser.timezone, currentUser.locale, {

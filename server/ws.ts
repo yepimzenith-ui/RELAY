@@ -143,6 +143,16 @@ class RealtimeHub {
 
     if ((msg.type === 'typing:start' || msg.type === 'typing:stop') && typeof msg.room === 'string') {
       if (!this.canAccessRoom(ws.userId, msg.room)) return;
+      if (msg.room.startsWith('conv:')) {
+        const convId = Number(msg.room.slice('conv:'.length));
+        const conv = db.prepare(`SELECT type FROM conversations WHERE id = ?`).get(convId) as { type: string } | undefined;
+        if (conv?.type === 'dm') {
+          const other = db
+            .prepare(`SELECT user_id FROM conversation_participants WHERE conversation_id = ? AND user_id != ? LIMIT 1`)
+            .get(convId, ws.userId) as { user_id: number } | undefined;
+          if (other && this.isBlockedEitherWay(ws.userId, other.user_id)) return;
+        }
+      }
       const u = db.prepare(`SELECT username FROM users WHERE id = ?`).get(ws.userId) as { username: string } | undefined;
       const p = db.prepare(`SELECT display_name FROM profiles WHERE user_id = ?`).get(ws.userId) as { display_name: string } | undefined;
       this.broadcastRoom(msg.room, msg.type, {
@@ -150,6 +160,54 @@ class RealtimeHub {
         user_id: ws.userId,
         display_name: p?.display_name || u?.username || 'Someone',
       }, ws.userId);
+      return;
+    }
+
+    if (msg.type === 'voice:call_invite' && typeof msg.targetUserId === 'number' && typeof msg.room === 'string') {
+      const targetId = Number(msg.targetUserId);
+      if (!Number.isInteger(targetId) || targetId <= 0 || targetId === ws.userId) return;
+      if (this.isBlockedEitherWay(ws.userId, targetId)) {
+        this.sendToUser(ws.userId, 'voice:call_error', {
+          room: msg.room,
+          error: 'Cannot place call because one of you has blocked the other.',
+        });
+        return;
+      }
+      const caller = hydratePublicUser(ws.userId, this.getOnlineUserIds());
+      if (!caller || caller.account_status === 'banned' || caller.account_status === 'suspended' || caller.account_status === 'timed_out') {
+        return;
+      }
+      if (!this.isUserOnline(targetId)) {
+        this.sendToUser(ws.userId, 'voice:call_status', { room: msg.room, targetUserId: targetId, status: 'offline' });
+        return;
+      }
+      this.sendToUser(targetId, 'voice:incoming_call', {
+        room: msg.room,
+        label: typeof msg.label === 'string' ? msg.label.slice(0, 80) : `Call with ${caller.profile.display_name}`,
+        caller,
+      });
+      return;
+    }
+
+    if (msg.type === 'voice:call_response' && typeof msg.targetUserId === 'number' && typeof msg.room === 'string') {
+      const targetId = Number(msg.targetUserId);
+      if (!Number.isInteger(targetId) || targetId <= 0) return;
+      const action = ['accept', 'decline', 'busy'].includes(msg.action) ? msg.action : 'decline';
+      this.sendToUser(targetId, 'voice:call_response', {
+        room: msg.room,
+        fromUserId: ws.userId,
+        action,
+      });
+      return;
+    }
+
+    if (msg.type === 'voice:call_cancel' && typeof msg.targetUserId === 'number' && typeof msg.room === 'string') {
+      const targetId = Number(msg.targetUserId);
+      if (!Number.isInteger(targetId) || targetId <= 0) return;
+      this.sendToUser(targetId, 'voice:call_cancelled', {
+        room: msg.room,
+        fromUserId: ws.userId,
+      });
       return;
     }
 
@@ -216,6 +274,14 @@ class RealtimeHub {
         signal: msg.signal,
       });
     }
+  }
+
+  private isBlockedEitherWay(a: number, b: number): boolean {
+    return Boolean(
+      db
+        .prepare(`SELECT 1 FROM blocks WHERE (blocker_id = ? AND blocked_id = ?) OR (blocker_id = ? AND blocked_id = ?)`)
+        .get(a, b, b, a)
+    );
   }
 
   private canAccessRoom(userId: number, room: string): boolean {

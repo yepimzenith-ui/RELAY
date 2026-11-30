@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  Ban,
   Check,
   Compass,
   Globe,
@@ -7,6 +8,7 @@ import {
   Phone,
   Plus,
   Search,
+  User,
   UserCheck,
   UserPlus,
   Users,
@@ -14,7 +16,7 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { formatLocalizedDateTime, parseUtcDate } from '../lib/time';
-import { BadgeStrip, RelayAvatar } from './AvatarAndBadge';
+import { applyViewerUserOverride, BadgeStrip, RelayAvatar } from './AvatarAndBadge';
 import type { AuthUser, Community, FriendRequest, PublicUser } from '../types';
 
 export function FriendsView({
@@ -27,16 +29,18 @@ export function FriendsView({
   onStartVoiceCall,
   onOpenProfile,
   onCreatedGroup,
+  onToggleBlock,
 }: {
   currentUser: AuthUser;
   friends: PublicUser[];
   requests: FriendRequest[];
   blocked: PublicUser[];
   onRefreshSocial: () => Promise<void>;
-  onStartDm: (userId: number) => void;
+  onStartDm: (userId: number) => Promise<void> | void;
   onStartVoiceCall: (user: PublicUser) => void;
   onOpenProfile: (userId: number) => void;
   onCreatedGroup: (convId: number) => void;
+  onToggleBlock?: (userId: number, block: boolean) => Promise<void> | void;
 }) {
   const [tab, setTab] = useState<'online' | 'recent' | 'offline' | 'all' | 'pending' | 'blocked' | 'add'>('online');
   const [searchTerm, setSearchTerm] = useState('');
@@ -103,11 +107,24 @@ export function FriendsView({
     } catch {}
   };
 
-  const unblockUser = async (userId: number) => {
+  const toggleBlockUser = async (userId: number, block: boolean, username?: string) => {
+    setFeedback(null);
     try {
-      await api(`/users/${userId}/block`, { method: 'DELETE' });
-      await onRefreshSocial();
-    } catch {}
+      if (onToggleBlock) {
+        await onToggleBlock(userId, block);
+      } else {
+        await api(`/users/${userId}/block`, { method: block ? 'POST' : 'DELETE' });
+        await onRefreshSocial();
+      }
+      setFeedback({
+        type: 'ok',
+        text: block
+          ? `Blocked ${username ? `@${username}` : 'user'}. Hidden on your side.`
+          : `Unblocked ${username ? `@${username}` : 'user'}.`,
+      });
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err?.message || 'Could not update block status.' });
+    }
   };
 
   const createGroupChat = async (e: React.FormEvent) => {
@@ -234,6 +251,7 @@ export function FriendsView({
                 ) : (
                   searchResults.map((u) => {
                     const already = friends.some((f) => f.id === u.id);
+                    const isUserBlocked = blocked.some((b) => b.id === u.id);
                     return (
                       <div key={u.id} className="flex items-center justify-between gap-4 py-3">
                         <button onClick={() => onOpenProfile(u.id)} className="flex items-center gap-3 text-left min-w-0">
@@ -250,7 +268,14 @@ export function FriendsView({
                         </button>
                         <div className="flex items-center gap-2 shrink-0">
                           <button
-                            onClick={() => onStartDm(u.id)}
+                            onClick={async () => {
+                              setFeedback(null);
+                              try {
+                                await onStartDm(u.id);
+                              } catch (err: any) {
+                                setFeedback({ type: 'err', text: err?.message || 'Cannot start direct message.' });
+                              }
+                            }}
                             className="rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-slate-200 hover:bg-white/10"
                           >
                             Message
@@ -259,12 +284,30 @@ export function FriendsView({
                             <span className="inline-flex items-center gap-1 text-xs text-emerald-400 px-2">
                               <UserCheck className="w-3.5 h-3.5" /> Friends
                             </span>
+                          ) : isUserBlocked ? (
+                            <button
+                              type="button"
+                              onClick={() => toggleBlockUser(u.id, false, u.username)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs text-amber-200 hover:bg-amber-500/25"
+                            >
+                              <Ban className="w-3.5 h-3.5" /> Unblock
+                            </button>
                           ) : (
                             <button
                               onClick={() => sendFriendRequest({ userId: u.id })}
                               className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1.5 text-xs text-white hover:bg-blue-500"
                             >
                               <UserPlus className="w-3.5 h-3.5" /> Add
+                            </button>
+                          )}
+                          {!isUserBlocked && (
+                            <button
+                              type="button"
+                              onClick={() => toggleBlockUser(u.id, true, u.username)}
+                              title={`Block @${u.username}`}
+                              className="rounded-lg border border-white/10 bg-white/5 p-1.5 text-slate-400 hover:border-amber-500/40 hover:text-amber-300 transition-colors"
+                            >
+                              <Ban className="w-3.5 h-3.5" />
                             </button>
                           )}
                         </div>
@@ -279,15 +322,18 @@ export function FriendsView({
 
         {(tab === 'online' || tab === 'recent' || tab === 'offline' || tab === 'all') && (
           <div className="space-y-2">
-            <p className="text-xs font-medium text-slate-400 mb-3">
-              {tab === 'online'
-                ? `Online Friends — ${onlineFriends.length}`
-                : tab === 'recent'
-                ? `Recently Active — ${recentFriends.length}`
-                : tab === 'offline'
-                ? `Offline Friends — ${offlineFriends.length}`
-                : `All Friends — ${friends.length}`}
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <p className="text-xs font-medium text-slate-400">
+                {tab === 'online'
+                  ? `Online Friends — ${onlineFriends.length}`
+                  : tab === 'recent'
+                  ? `Recently Active — ${recentFriends.length}`
+                  : tab === 'offline'
+                  ? `Offline Friends — ${offlineFriends.length}`
+                  : `All Friends — ${friends.length}`}
+              </p>
+              <span className="text-[11px] text-slate-500">Click row to open chat · Tap avatar for profile</span>
+            </div>
             {displayedFriends.length === 0 ? (
               <div className="rounded-xl border border-white/10 bg-[#10131C] p-8 text-center">
                 <p className="text-sm text-slate-300">
@@ -307,50 +353,119 @@ export function FriendsView({
                 </button>
               </div>
             ) : (
-              <div className="divide-y divide-white/5 rounded-xl border border-white/10 bg-[#10131C] px-4">
+              <div className="divide-y divide-white/5 rounded-xl border border-white/10 bg-[#10131C] px-2">
                 {displayedFriends.map((f) => {
+                  const vo = currentUser.profile.theme_config?.viewerOverrides?.[String(f.id)];
+                  const displayFriend = applyViewerUserOverride(
+                    f,
+                    vo,
+                    false,
+                    currentUser.profile.theme_config?.blockSettings
+                  );
                   const onlineNow = isOnlineFriend(f);
                   const lastSeen = formatLocalizedDateTime(f.last_active_at, currentUser.timezone, currentUser.locale, {
                     locale: currentUser.locale,
                     dateFormat: currentUser.profile.date_format,
                     timeFormat: currentUser.profile.time_format,
                   });
+                  const openChat = async () => {
+                    setFeedback(null);
+                    try {
+                      await onStartDm(f.id);
+                    } catch (err: any) {
+                      setFeedback({ type: 'err', text: err?.message || 'Cannot start direct message.' });
+                    }
+                  };
                   return (
-                    <div key={f.id} className="flex items-center justify-between gap-4 py-3.5">
-                      <button onClick={() => onOpenProfile(f.id)} className="flex items-center gap-3 text-left min-w-0">
-                        <RelayAvatar user={f} size="md" />
+                    <div
+                      key={f.id}
+                      role="button"
+                      tabIndex={0}
+                      onClick={openChat}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          openChat();
+                        }
+                      }}
+                      className="flex items-center justify-between gap-4 rounded-lg px-2 py-3.5 cursor-pointer hover:bg-white/[0.04] transition-colors"
+                    >
+                      <div className="flex items-center gap-3 text-left min-w-0">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenProfile(f.id);
+                          }}
+                          title={`View @${f.username}'s profile`}
+                          className="rounded-full ring-2 ring-transparent hover:ring-blue-500/60 transition-all shrink-0"
+                        >
+                          <RelayAvatar user={displayFriend} size="md" />
+                        </button>
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
-                            <span className="text-sm font-semibold text-white truncate">{f.profile.display_name}</span>
-                            <BadgeStrip badges={f.badges} max={3} />
+                            <span className="text-sm font-semibold text-white truncate">
+                              {displayFriend.profile.display_name}
+                            </span>
+                            <BadgeStrip badges={displayFriend.badges} max={3} />
                           </div>
                           <div className="flex items-center gap-2 text-xs text-slate-400">
                             <span>@{f.username}</span>
                             <span aria-hidden="true">·</span>
                             <span>{onlineNow ? 'Online' : `Last active ${lastSeen}`}</span>
-                            {f.profile.custom_status && (
+                            {displayFriend.profile.custom_status && (
                               <>
                                 <span aria-hidden="true">·</span>
-                                <span className="truncate max-w-[200px]">{f.profile.custom_status}</span>
+                                <span className="truncate max-w-[200px]">{displayFriend.profile.custom_status}</span>
                               </>
                             )}
                           </div>
                         </div>
-                      </button>
+                      </div>
                     <div className="flex items-center gap-2 shrink-0">
                       <button
-                        onClick={() => onStartDm(f.id)}
-                        title="Direct Message"
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenProfile(f.id);
+                        }}
+                        title="View Profile"
+                        className="rounded-lg border border-white/10 bg-white/5 p-2 text-slate-200 hover:bg-white/15 transition-colors"
+                      >
+                        <User className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openChat();
+                        }}
+                        title="Open Chat"
                         className="rounded-lg border border-white/10 bg-white/5 p-2 text-slate-200 hover:bg-blue-600 hover:border-blue-600 transition-colors"
                       >
                         <MessageSquare className="w-4 h-4" />
                       </button>
                       <button
-                        onClick={() => onStartVoiceCall(f)}
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onStartVoiceCall(f);
+                        }}
                         title="Start Voice Call"
                         className="rounded-lg border border-white/10 bg-white/5 p-2 text-slate-200 hover:bg-emerald-600 hover:border-emerald-600 transition-colors"
                       >
                         <Phone className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleBlockUser(f.id, true, f.username);
+                        }}
+                        title={`Block @${f.username}`}
+                        className="rounded-lg border border-white/10 bg-white/5 p-2 text-slate-300 hover:border-amber-500/40 hover:bg-amber-500/15 hover:text-amber-200 transition-colors"
+                      >
+                        <Ban className="w-4 h-4" />
                       </button>
                     </div>
                   </div>
@@ -372,17 +487,21 @@ export function FriendsView({
               <div className="divide-y divide-white/5 rounded-xl border border-white/10 bg-[#10131C] px-4">
                 {requests.map((r) => (
                   <div key={r.id} className="flex items-center justify-between gap-4 py-3.5">
-                    <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => onOpenProfile(r.other_user.id)}
+                      className="flex items-center gap-3 text-left min-w-0 hover:opacity-90"
+                    >
                       <RelayAvatar user={r.other_user} size="md" />
-                      <div>
-                        <div className="text-sm font-semibold text-white">{r.other_user.profile.display_name}</div>
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-white truncate">{r.other_user.profile.display_name}</div>
                         <div className="text-xs text-slate-400">
                           {r.direction === 'incoming' ? 'Incoming friend request' : 'Outgoing friend request'} · @{r.other_user.username}
                         </div>
                       </div>
-                    </div>
+                    </button>
                     {r.direction === 'incoming' && (
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 shrink-0">
                         <button
                           onClick={() => respondRequest(r.id, 'accept')}
                           className="rounded-lg bg-emerald-600 p-2 text-white hover:bg-emerald-500"
@@ -417,16 +536,20 @@ export function FriendsView({
               <div className="divide-y divide-white/5 rounded-xl border border-white/10 bg-[#10131C] px-4">
                 {blocked.map((b) => (
                   <div key={b.id} className="flex items-center justify-between gap-4 py-3">
-                    <div className="flex items-center gap-3">
-                      <RelayAvatar user={b} size="sm" showPresence={false} />
-                      <div>
-                        <div className="text-sm font-medium text-white">{b.profile.display_name}</div>
-                        <div className="text-xs text-slate-500">@{b.username}</div>
-                      </div>
-                    </div>
                     <button
-                      onClick={() => unblockUser(b.id)}
-                      className="rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-slate-200 hover:bg-white/10"
+                      type="button"
+                      onClick={() => onOpenProfile(b.id)}
+                      className="flex items-center gap-3 text-left min-w-0 hover:opacity-90"
+                    >
+                      <RelayAvatar user={b} size="sm" showPresence={false} />
+                      <div className="min-w-0">
+                        <div className="text-sm font-medium text-white truncate">{b.profile.display_name}</div>
+                        <div className="text-xs text-slate-500">@{b.username} · View block settings</div>
+                      </div>
+                    </button>
+                    <button
+                      onClick={() => toggleBlockUser(b.id, false, b.username)}
+                      className="rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-slate-200 hover:bg-white/10 shrink-0"
                     >
                       Unblock
                     </button>

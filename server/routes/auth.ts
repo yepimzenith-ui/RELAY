@@ -819,6 +819,108 @@ function sanitizeThemeConfigInput(tc: Record<string, any>, existingJson?: string
       showIcon: rb.showIcon !== false,
     };
   }
+  const sanitizeBlockButton = (bb: any) => {
+    if (!bb || typeof bb !== 'object') return undefined;
+    const rawLabel = typeof bb.label === 'string' ? bb.label.trim().slice(0, 24) : '';
+    const rawUnblockLabel = typeof bb.unblockLabel === 'string' ? bb.unblockLabel.trim().slice(0, 24) : '';
+    return {
+      variant: ['outlined', 'solid', 'soft', 'minimal'].includes(bb.variant) ? bb.variant : 'outlined',
+      color: isHex(bb.color) ? bb.color : '#F59E0B',
+      label: rawLabel || 'Block User',
+      unblockLabel: rawUnblockLabel || 'Unblock User',
+      placement: ['footer', 'header', 'both'].includes(bb.placement) ? bb.placement : 'footer',
+      showIcon: bb.showIcon !== false,
+    };
+  };
+  const sanitizedBlockButton = sanitizeBlockButton(merged.blockButton);
+
+  let sanitizedViewerOverrides: Record<string, any> | undefined = undefined;
+  const baseOverrides =
+    base.viewerOverrides && typeof base.viewerOverrides === 'object' && !Array.isArray(base.viewerOverrides)
+      ? base.viewerOverrides
+      : {};
+  const incomingOverrides =
+    tc.viewerOverrides && typeof tc.viewerOverrides === 'object' && !Array.isArray(tc.viewerOverrides)
+      ? tc.viewerOverrides
+      : null;
+  const combinedOverrides = incomingOverrides ? { ...baseOverrides, ...incomingOverrides } : baseOverrides;
+  const overrideEntries: [string, any][] = [];
+  for (const [k, rawVal] of Object.entries(combinedOverrides)) {
+    const uid = Number(k);
+    if (!Number.isInteger(uid) || uid <= 0 || !rawVal || typeof rawVal !== 'object') continue;
+    const v = rawVal as Record<string, any>;
+    const hideCustomLook = Boolean(v.hideCustomLook);
+    const muteUser = Boolean(v.muteUser);
+    const previewAsBlocked = Boolean(v.previewAsBlocked);
+    const hideBio = Boolean(v.hideBio);
+    const hideBadges = Boolean(v.hideBadges);
+    const hideBanner = Boolean(v.hideBanner);
+    const customNote = typeof v.customNote === 'string' ? v.customNote.trim().slice(0, 120) : '';
+    const customDisplayName = typeof v.customDisplayName === 'string' ? v.customDisplayName.trim().slice(0, 40) : '';
+    const customStatus = typeof v.customStatus === 'string' ? v.customStatus.trim().slice(0, 80) : '';
+    const customTheme = VALID_PROFILE_THEMES.includes(v.customTheme) && v.customTheme !== 'custom' ? v.customTheme : undefined;
+    const customAccentColor = isHex(v.customAccentColor) ? v.customAccentColor : undefined;
+    const customDecoration = VALID_PROFILE_DECORATIONS.includes(v.customDecoration) ? v.customDecoration : undefined;
+    const customEffect = VALID_PROFILE_EFFECTS.includes(v.customEffect) ? v.customEffect : undefined;
+    const customCardLayout = ['standard', 'compact', 'centered'].includes(v.customCardLayout) ? v.customCardLayout : undefined;
+    const perUserBlockButton = v.blockButton === null ? undefined : sanitizeBlockButton(v.blockButton);
+    if (
+      !hideCustomLook &&
+      !muteUser &&
+      !previewAsBlocked &&
+      !hideBio &&
+      !hideBadges &&
+      !hideBanner &&
+      !customNote &&
+      !customDisplayName &&
+      !customStatus &&
+      !customTheme &&
+      !customAccentColor &&
+      !customDecoration &&
+      !customEffect &&
+      !customCardLayout &&
+      !perUserBlockButton
+    ) {
+      continue;
+    }
+    overrideEntries.push([
+      String(uid),
+      {
+        hideCustomLook,
+        muteUser,
+        previewAsBlocked,
+        ...(hideBio ? { hideBio: true } : {}),
+        ...(hideBadges ? { hideBadges: true } : {}),
+        ...(hideBanner ? { hideBanner: true } : {}),
+        ...(customNote ? { customNote } : {}),
+        ...(customDisplayName ? { customDisplayName } : {}),
+        ...(customStatus ? { customStatus } : {}),
+        ...(customTheme ? { customTheme } : {}),
+        ...(customAccentColor ? { customAccentColor } : {}),
+        ...(customDecoration ? { customDecoration } : {}),
+        ...(customEffect ? { customEffect } : {}),
+        ...(customCardLayout ? { customCardLayout } : {}),
+        ...(perUserBlockButton ? { blockButton: perUserBlockButton } : {}),
+      },
+    ]);
+    if (overrideEntries.length >= 200) break;
+  }
+  if (overrideEntries.length > 0) {
+    sanitizedViewerOverrides = Object.fromEntries(overrideEntries);
+  }
+
+  let sanitizedBlockSettings: Record<string, any> | undefined = undefined;
+  if (merged.blockSettings && typeof merged.blockSettings === 'object') {
+    const baseBs = base.blockSettings && typeof base.blockSettings === 'object' ? base.blockSettings : {};
+    const incBs = tc.blockSettings && typeof tc.blockSettings === 'object' ? tc.blockSettings : {};
+    const bs = { ...baseBs, ...incBs };
+    sanitizedBlockSettings = {
+      showBlockSectionOnProfiles: bs.showBlockSectionOnProfiles !== false,
+      defaultHideBlockedTheme: bs.defaultHideBlockedTheme !== false,
+      hideBlockedMessages: Boolean(bs.hideBlockedMessages),
+    };
+  }
+
   return {
     primaryColor: isHex(merged.primaryColor) ? merged.primaryColor : undefined,
     secondaryColor: isHex(merged.secondaryColor) ? merged.secondaryColor : undefined,
@@ -840,6 +942,9 @@ function sanitizeThemeConfigInput(tc: Record<string, any>, existingJson?: string
     cardLayout: ['standard', 'compact', 'centered'].includes(merged.cardLayout) ? merged.cardLayout : 'standard',
     statusStyle: ['subtle', 'pill', 'accent'].includes(merged.statusStyle) ? merged.statusStyle : 'subtle',
     reportButton: sanitizedReportButton,
+    blockButton: sanitizedBlockButton,
+    viewerOverrides: sanitizedViewerOverrides,
+    blockSettings: sanitizedBlockSettings,
   };
 }
 
@@ -982,6 +1087,8 @@ router.patch('/profile', requireAuth, (req: AuthenticatedRequest, res) => {
   const current = db.prepare(`SELECT * FROM profiles WHERE user_id = ?`).get(userId) as Record<string, any>;
   const validPrivacyDm = ['everyone', 'friends', 'nobody'];
   const validPrivacyFr = ['everyone', 'mutuals', 'nobody'];
+  const validPrivacyProfileView = ['everyone', 'mutuals', 'friends', 'nobody'];
+  const validProfileCardVisibility = ['full', 'minimal'];
   const validDateFormats = ['auto', 'mdy', 'dmy', 'ymd'];
   const validTimeFormats = ['auto', '12h', '24h'];
 
@@ -1001,6 +1108,7 @@ router.patch('/profile', requireAuth, (req: AuthenticatedRequest, res) => {
     Boolean(current.banner_url && current.banner_url !== DEFAULT_BANNER) ||
     Boolean(current.theme_config_json && current.theme_config_json !== '{}');
 
+  const nonLookThemeKeys = new Set(['reportButton', 'blockButton', 'viewerOverrides', 'blockSettings']);
   const isChangingVisualLook =
     (typeof b.profile_theme === 'string' && VALID_PROFILE_THEMES.includes(b.profile_theme) && b.profile_theme !== current.profile_theme) ||
     (typeof b.accent_color === 'string' && /^#[0-9a-fA-F]{6}$/.test(b.accent_color) && b.accent_color.toLowerCase() !== String(current.accent_color || '').toLowerCase()) ||
@@ -1008,7 +1116,10 @@ router.patch('/profile', requireAuth, (req: AuthenticatedRequest, res) => {
     (typeof b.profile_effect === 'string' && VALID_PROFILE_EFFECTS.includes(b.profile_effect) && b.profile_effect !== current.profile_effect) ||
     (typeof b.banner_url === 'string' && b.banner_url !== current.banner_url) ||
     (typeof b.avatar_url === 'string' && b.avatar_url !== current.avatar_url) ||
-    (b.theme_config && typeof b.theme_config === 'object' && Object.keys(b.theme_config).some((k) => k !== 'reportButton') && nextThemeConfigJson !== (current.theme_config_json || '{}'));
+    (b.theme_config &&
+      typeof b.theme_config === 'object' &&
+      Object.keys(b.theme_config).some((k) => !nonLookThemeKeys.has(k)) &&
+      nextThemeConfigJson !== (current.theme_config_json || '{}'));
 
   if (currentHasCustomLook && isChangingVisualLook) {
     upsertAutoSavedLook(userId, 'Previous Look (Auto-Saved)');
@@ -1040,6 +1151,8 @@ router.patch('/profile', requireAuth, (req: AuthenticatedRequest, res) => {
       message_style = ?,
       privacy_dm = ?,
       privacy_friend_req = ?,
+      privacy_profile_view = ?,
+      profile_card_visibility = ?,
       show_timezone = ?,
       sound_notifications = ?,
       desktop_notifications = ?,
@@ -1067,6 +1180,8 @@ router.patch('/profile', requireAuth, (req: AuthenticatedRequest, res) => {
     VALID_MSG_STYLES.includes(b.message_style) ? b.message_style : current.message_style,
     validPrivacyDm.includes(b.privacy_dm) ? b.privacy_dm : current.privacy_dm,
     validPrivacyFr.includes(b.privacy_friend_req) ? b.privacy_friend_req : current.privacy_friend_req,
+    validPrivacyProfileView.includes(b.privacy_profile_view) ? b.privacy_profile_view : current.privacy_profile_view || 'everyone',
+    validProfileCardVisibility.includes(b.profile_card_visibility) ? b.profile_card_visibility : current.profile_card_visibility || 'full',
     b.show_timezone !== undefined ? (b.show_timezone ? 1 : 0) : current.show_timezone,
     b.sound_notifications !== undefined ? (b.sound_notifications ? 1 : 0) : current.sound_notifications,
     b.desktop_notifications !== undefined ? (b.desktop_notifications ? 1 : 0) : current.desktop_notifications,

@@ -12,6 +12,8 @@ import {
   MessageSquare,
   Mic,
   MicOff,
+  Phone,
+  PhoneIncoming,
   PhoneOff,
   Plus,
   Search,
@@ -20,11 +22,20 @@ import {
   Sparkles,
   Users,
   Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
-import { api, getMemoryToken, playSynthSound, setMemoryToken } from './lib/api';
+import {
+  api,
+  getMemoryToken,
+  playSynthSound,
+  setMemoryToken,
+  startIncomingRingtone,
+  startOutgoingRingtone,
+  stopAllRingtones,
+} from './lib/api';
 import { formatLocalizedDateTime } from './lib/time';
-import { BadgeStrip, RelayAvatar, UserProfileModal } from './components/AvatarAndBadge';
+import { applyViewerUserOverride, BadgeStrip, RelayAvatar, UserProfileModal } from './components/AvatarAndBadge';
 import { LandingAuth } from './components/LandingAuth';
 import { OnboardingModal } from './components/OnboardingModal';
 import { RelayLogo } from './components/RelayLogo';
@@ -48,6 +59,7 @@ import type {
   Message,
   PublicUser,
   RelayNotification,
+  ViewerAccessInfo,
   VoiceParticipant,
 } from './types';
 
@@ -94,13 +106,26 @@ export default function App() {
   const [showMemberList, setShowMemberList] = useState(true);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
-  // Voice state
+  // Voice & call ringtone state
   const [activeVoiceRoom, setActiveVoiceRoom] = useState<{ roomKey: string; label: string } | null>(null);
+  const activeVoiceRoomRef = useRef<{ roomKey: string; label: string } | null>(null);
+  activeVoiceRoomRef.current = activeVoiceRoom;
   const [isMuted, setIsMuted] = useState(false);
   const [isDeafened, setIsDeafened] = useState(false);
   const [soundboardMuted, setSoundboardMuted] = useState(false);
   const soundboardMutedRef = useRef(false);
   soundboardMutedRef.current = soundboardMuted;
+  const [incomingCall, setIncomingCall] = useState<{ fromUser: PublicUser; roomKey: string } | null>(null);
+  const [outgoingCall, setOutgoingCall] = useState<{
+    targetUser: PublicUser;
+    roomKey: string;
+    ringing: boolean;
+    statusText: string | null;
+  } | null>(null);
+  const outgoingCallRef = useRef(outgoingCall);
+  outgoingCallRef.current = outgoingCall;
+  const incomingRingStopRef = useRef<(() => void) | null>(null);
+  const outgoingRingStopRef = useRef<(() => void) | null>(null);
 
   // Modals & Popovers
   const [showNotifications, setShowNotifications] = useState(false);
@@ -116,7 +141,9 @@ export default function App() {
     isFriend: boolean;
     isBlocked: boolean;
     mutualCommunities: any[];
+    viewerAccess?: ViewerAccessInfo;
   } | null>(null);
+  const [actionToast, setActionToast] = useState<string | null>(null);
   const [reportTarget, setReportTarget] = useState<{
     userId?: number | null;
     messageId?: number | null;
@@ -462,6 +489,72 @@ export default function App() {
               .catch(() => {});
           } else if (type === 'voice:state') {
             setVoiceRooms((prev) => ({ ...prev, [payload.room]: payload.participants }));
+            const out = outgoingCallRef.current;
+            if (
+              out &&
+              out.roomKey === payload.room &&
+              Array.isArray(payload.participants) &&
+              payload.participants.some((p: VoiceParticipant) => p.user_id === out.targetUser.id)
+            ) {
+              outgoingRingStopRef.current?.();
+              outgoingRingStopRef.current = null;
+              setOutgoingCall((prev) =>
+                prev && prev.roomKey === payload.room ? { ...prev, ringing: false, statusText: 'Connected' } : prev
+              );
+            }
+          } else if (type === 'voice:incoming_call') {
+            if (payload?.caller && payload?.room) {
+              incomingRingStopRef.current?.();
+              incomingRingStopRef.current = null;
+              setIncomingCall({ fromUser: payload.caller, roomKey: payload.room });
+              const u = currentUserRef.current;
+              if (u && u.profile.sound_notifications !== 0 && u.profile.dnd_mode === 0) {
+                incomingRingStopRef.current = startIncomingRingtone();
+              }
+            }
+          } else if (type === 'voice:call_cancelled') {
+            incomingRingStopRef.current?.();
+            incomingRingStopRef.current = null;
+            setIncomingCall((prev) => (prev && prev.roomKey === payload?.room ? null : prev));
+          } else if (type === 'voice:call_status') {
+            if (payload?.status === 'offline' && payload?.room) {
+              setOutgoingCall((prev) =>
+                prev && prev.roomKey === payload.room
+                  ? { ...prev, ringing: false, statusText: 'User is offline — waiting in room' }
+                  : prev
+              );
+              outgoingRingStopRef.current?.();
+              outgoingRingStopRef.current = null;
+            }
+          } else if (type === 'voice:call_response') {
+            outgoingRingStopRef.current?.();
+            outgoingRingStopRef.current = null;
+            if (payload?.action === 'decline' || payload?.action === 'busy') {
+              setOutgoingCall((prev) =>
+                prev && prev.roomKey === payload?.room
+                  ? { ...prev, ringing: false, statusText: payload.action === 'busy' ? 'User is busy' : 'Call declined' }
+                  : prev
+              );
+              setActionToast(payload.action === 'busy' ? 'User is busy.' : 'Call was declined.');
+            } else if (payload?.action === 'accept') {
+              setOutgoingCall((prev) =>
+                prev && prev.roomKey === payload?.room
+                  ? { ...prev, ringing: false, statusText: 'Connected' }
+                  : prev
+              );
+            }
+          } else if (type === 'voice:call_error') {
+            outgoingRingStopRef.current?.();
+            outgoingRingStopRef.current = null;
+            setActionToast(payload?.error || 'Could not place voice call.');
+            if (outgoingCallRef.current && outgoingCallRef.current.roomKey === payload?.room) {
+              setOutgoingCall(null);
+              if (activeVoiceRoomRef.current?.roomKey === payload.room) {
+                sendWs({ type: 'voice:leave' });
+                setActiveVoiceRoom(null);
+                setMainView((prev) => (prev.type === 'voice' ? { type: 'friends' } : prev));
+              }
+            }
           } else if (type === 'voice:soundboard') {
             if (!soundboardMutedRef.current && payload.user_id !== currentUserRef.current?.id) {
               playSynthSound(payload.shortcode, 0.3);
@@ -502,6 +595,11 @@ export default function App() {
     return () => {
       closed = true;
       if (reconnectTimer) window.clearTimeout(reconnectTimer);
+      incomingRingStopRef.current?.();
+      incomingRingStopRef.current = null;
+      outgoingRingStopRef.current?.();
+      outgoingRingStopRef.current = null;
+      stopAllRingtones();
       wsRef.current?.close();
       wsRef.current = null;
     };
@@ -629,6 +727,16 @@ export default function App() {
   };
 
   const leaveVoiceRoom = () => {
+    if (outgoingCallRef.current?.ringing) {
+      sendWs({
+        type: 'voice:call_cancel',
+        targetUserId: outgoingCallRef.current.targetUser.id,
+        room: outgoingCallRef.current.roomKey,
+      });
+    }
+    outgoingRingStopRef.current?.();
+    outgoingRingStopRef.current = null;
+    setOutgoingCall(null);
     sendWs({ type: 'voice:leave' });
     setActiveVoiceRoom(null);
     if (mainView.type === 'voice') {
@@ -636,33 +744,78 @@ export default function App() {
     }
   };
 
+  const startDmVoiceCall = (friend: PublicUser) => {
+    if (!currentUser) return;
+    const isBlockedByMe = blockedUsers.some((b) => b.id === friend.id);
+    if (isBlockedByMe) {
+      setActionToast(`You blocked @${friend.username}. Unblock them to place a voice call.`);
+      return;
+    }
+    const pair = [currentUser.id, friend.id].sort((a, b) => a - b).join('-');
+    const roomKey = `dm:${pair}`;
+    const vo = currentUser.profile.theme_config?.viewerOverrides?.[String(friend.id)];
+    const callLabelName = vo?.customDisplayName?.trim() || friend.profile.display_name;
+    outgoingRingStopRef.current?.();
+    outgoingRingStopRef.current = null;
+    if (currentUser.profile.sound_notifications !== 0 && currentUser.profile.dnd_mode === 0) {
+      outgoingRingStopRef.current = startOutgoingRingtone();
+    }
+    setOutgoingCall({
+      targetUser: friend,
+      roomKey,
+      ringing: true,
+      statusText: `Calling ${callLabelName}...`,
+    });
+    joinVoiceRoom(roomKey, `Call with ${callLabelName}`);
+    sendWs({ type: 'voice:call_invite', targetUserId: friend.id, room: roomKey, label: `Call with ${currentUser.profile.display_name}` });
+  };
+
   const startDmWithUser = async (userId: number) => {
-    try {
-      const res = await api<{ conversationId: number }>('/conversations/dm', {
-        method: 'POST',
-        body: JSON.stringify({ userId }),
-      });
-      await refreshAllData();
-      setSidebarMode('home');
-      setMainView({ type: 'dm', conversationId: res.conversationId });
-      setProfileInspect(null);
-      setMobileNavOpen(false);
-    } catch {}
+    const res = await api<{ conversationId: number }>('/conversations/dm', {
+      method: 'POST',
+      body: JSON.stringify({ userId }),
+    });
+    await refreshAllData();
+    setSidebarMode('home');
+    setMainView({ type: 'dm', conversationId: res.conversationId });
+    setProfileInspect(null);
+    setMobileNavOpen(false);
   };
 
   const openUserProfile = async (userId: number) => {
     try {
-      const res = await api<{ user: PublicUser; isFriend: boolean; isBlocked: boolean; mutualCommunities: any[] }>(
-        `/users/${userId}/profile`
-      );
+      const res = await api<{
+        user: PublicUser;
+        isFriend: boolean;
+        isBlocked: boolean;
+        mutualCommunities: any[];
+        viewerAccess?: ViewerAccessInfo;
+      }>(`/users/${userId}/profile`);
       setProfileInspect(res);
-    } catch {}
+    } catch (err: any) {
+      setActionToast(err?.message || 'Unable to load user profile.');
+    }
+  };
+
+  const handleToggleBlock = async (uid: number, block: boolean) => {
+    await api(`/users/${uid}/block`, { method: block ? 'POST' : 'DELETE' });
+    await refreshAllData();
+    if (profileInspect?.user.id === uid) {
+      await openUserProfile(uid);
+    }
   };
 
   const handleLogout = async () => {
     try {
       await api('/auth/logout', { method: 'POST' });
     } catch {}
+    incomingRingStopRef.current?.();
+    incomingRingStopRef.current = null;
+    outgoingRingStopRef.current?.();
+    outgoingRingStopRef.current = null;
+    stopAllRingtones();
+    setIncomingCall(null);
+    setOutgoingCall(null);
     setMemoryToken(null);
     wsRef.current?.close();
     setCurrentUser(null);
@@ -1172,19 +1325,46 @@ export default function App() {
                       <div className="space-y-0.5">
                         {conversations.map((conv) => {
                           const other = conv.type === 'dm' ? conv.participants.find((p) => p.id !== currentUser.id) : null;
-                          const label = conv.name || other?.profile.display_name || 'Group Chat';
+                          const displayOther = other
+                            ? applyViewerUserOverride(
+                                other,
+                                currentUser.profile.theme_config?.viewerOverrides?.[String(other.id)],
+                                blockedUsers.some((b) => b.id === other.id),
+                                currentUser.profile.theme_config?.blockSettings
+                              )
+                            : null;
+                          const label = conv.name || displayOther?.profile.display_name || 'Group Chat';
                           const active = mainView.type === 'dm' && mainView.conversationId === conv.id;
                           return (
-                            <button
+                            <div
                               key={conv.id}
+                              role="button"
+                              tabIndex={0}
                               onClick={() => { setMainView({ type: 'dm', conversationId: conv.id }); setMobileNavOpen(false); }}
-                              className={`w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs transition-colors ${
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  setMainView({ type: 'dm', conversationId: conv.id });
+                                  setMobileNavOpen(false);
+                                }
+                              }}
+                              className={`w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs cursor-pointer transition-colors ${
                                 active ? 'bg-white/10 text-white' : 'text-slate-300 hover:bg-white/5'
                               }`}
                             >
                               <div className="flex items-center gap-2.5 min-w-0">
-                                {other ? (
-                                  <RelayAvatar user={other} size="xs" />
+                                {other && displayOther ? (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      openUserProfile(other.id);
+                                    }}
+                                    title={`View @${other.username}'s profile`}
+                                    className="rounded-full ring-2 ring-transparent hover:ring-blue-500/60 transition-all shrink-0"
+                                  >
+                                    <RelayAvatar user={displayOther} size="xs" />
+                                  </button>
                                 ) : (
                                   <div className="w-6 h-6 rounded-full bg-blue-600/30 flex items-center justify-center text-[10px] font-bold text-blue-200 shrink-0">
                                     {label.slice(0, 2).toUpperCase()}
@@ -1195,7 +1375,7 @@ export default function App() {
                               {conv.unread_count > 0 && (
                                 <span className="font-mono text-[11px] font-bold text-blue-400">{conv.unread_count}</span>
                               )}
-                            </button>
+                            </div>
                           );
                         })}
                       </div>
@@ -1458,11 +1638,9 @@ export default function App() {
                 blocked={blockedUsers}
                 onRefreshSocial={refreshAllData}
                 onStartDm={startDmWithUser}
-                onStartVoiceCall={(friend) => {
-                  const pair = [currentUser.id, friend.id].sort((a, b) => a - b).join('-');
-                  joinVoiceRoom(`dm:${pair}`, `Call with ${friend.profile.display_name}`);
-                }}
+                onStartVoiceCall={startDmVoiceCall}
                 onOpenProfile={openUserProfile}
+                onToggleBlock={handleToggleBlock}
                 onCreatedGroup={async (convId) => {
                   await refreshAllData();
                   setSidebarMode('home');
@@ -1516,10 +1694,7 @@ export default function App() {
                 }}
                 onMessagesChange={setMessages}
                 onOpenProfile={openUserProfile}
-                onStartVoiceCall={(friend) => {
-                  const pair = [currentUser.id, friend.id].sort((a, b) => a - b).join('-');
-                  joinVoiceRoom(`dm:${pair}`, `Call with ${friend.profile.display_name}`);
-                }}
+                onStartVoiceCall={startDmVoiceCall}
                 onReportMessage={(msg) =>
                   setReportTarget({
                     userId: msg.author_id,
@@ -1528,6 +1703,8 @@ export default function App() {
                   })
                 }
                 canDeleteAnyMessage={canDeleteAnyMessage}
+                blockedUserIds={blockedUsers.map((b) => b.id)}
+                onToggleBlock={handleToggleBlock}
               />
             )}
 
@@ -1556,6 +1733,14 @@ export default function App() {
                 onLeave={leaveVoiceRoom}
                 onSendWs={sendWs}
                 incomingSignalsRef={incomingWebRtcSignalRef}
+                onOpenProfile={openUserProfile}
+                callStatusText={outgoingCall?.roomKey === mainView.roomKey ? outgoingCall.statusText : null}
+                ringingActive={Boolean(outgoingCall?.roomKey === mainView.roomKey && outgoingCall.ringing)}
+                onStopRingtone={() => {
+                  outgoingRingStopRef.current?.();
+                  outgoingRingStopRef.current = null;
+                  setOutgoingCall((prev) => (prev ? { ...prev, ringing: false, statusText: 'Ringtone muted' } : null));
+                }}
               />
             )}
 
@@ -1626,6 +1811,9 @@ export default function App() {
           currentUser={currentUser}
           isDarkTheme={isDarkTheme}
           initialTab={settingsInitialTab}
+          blockedUsers={blockedUsers}
+          onRefreshSocial={refreshAllData}
+          onOpenProfile={openUserProfile}
           onToggleTheme={toggleTheme}
           onClose={() => setShowSettings(false)}
           onUserUpdated={handleCurrentUserUpdated}
@@ -1734,22 +1922,42 @@ export default function App() {
           isFriend={profileInspect.isFriend}
           isBlocked={profileInspect.isBlocked}
           mutualCommunities={profileInspect.mutualCommunities}
+          viewerAccess={profileInspect.viewerAccess}
+          viewerOverride={currentUser.profile.theme_config?.viewerOverrides?.[String(profileInspect.user.id)]}
+          blockSettings={currentUser.profile.theme_config?.blockSettings}
           onClose={() => setProfileInspect(null)}
           onStartDm={startDmWithUser}
           onAddFriend={async (uid) => {
             await api('/friends/request', { method: 'POST', body: JSON.stringify({ userId: uid }) });
             await refreshAllData();
-            setProfileInspect(null);
+            await openUserProfile(uid);
+          }}
+          onAcceptFriendRequest={async (reqId, uid) => {
+            await api(`/friends/requests/${reqId}/respond`, {
+              method: 'POST',
+              body: JSON.stringify({ action: 'accept' }),
+            });
+            await refreshAllData();
+            await openUserProfile(uid);
           }}
           onRemoveFriend={async (uid) => {
             await api(`/friends/${uid}`, { method: 'DELETE' });
             await refreshAllData();
-            setProfileInspect(null);
+            await openUserProfile(uid);
           }}
-          onToggleBlock={async (uid, block) => {
-            await api(`/users/${uid}/block`, { method: block ? 'POST' : 'DELETE' });
-            await refreshAllData();
-            setProfileInspect(null);
+          onToggleBlock={handleToggleBlock}
+          onSaveViewerOverride={async (targetUserId, override) => {
+            const res = await api<{ user: AuthUser }>('/auth/profile', {
+              method: 'PATCH',
+              body: JSON.stringify({
+                theme_config: {
+                  viewerOverrides: {
+                    [String(targetUserId)]: override,
+                  },
+                },
+              }),
+            });
+            handleCurrentUserUpdated(res.user);
           }}
           onReport={(uid) => {
             setProfileInspect(null);
@@ -1769,6 +1977,11 @@ export default function App() {
             setSettingsInitialTab('account');
             setShowSettings(true);
           }}
+          onOpenPrivacySettings={() => {
+            setProfileInspect(null);
+            setSettingsInitialTab('privacy');
+            setShowSettings(true);
+          }}
           reportButtonConfig={currentUser.profile.theme_config?.reportButton}
           onSaveReportButtonConfig={async (cfg) => {
             const res = await api<{ user: AuthUser }>('/auth/profile', {
@@ -1777,7 +1990,110 @@ export default function App() {
             });
             handleCurrentUserUpdated(res.user);
           }}
+          blockButtonConfig={currentUser.profile.theme_config?.blockButton}
+          onSaveBlockButtonConfig={async (cfg, scope, targetUserId) => {
+            const existingOverride =
+              currentUser.profile.theme_config?.viewerOverrides?.[String(targetUserId)] || {};
+            const themePayload =
+              scope === 'global'
+                ? { blockButton: cfg }
+                : {
+                    viewerOverrides: {
+                      [String(targetUserId)]: {
+                        ...existingOverride,
+                        blockButton: cfg,
+                      },
+                    },
+                  };
+            const res = await api<{ user: AuthUser }>('/auth/profile', {
+              method: 'PATCH',
+              body: JSON.stringify({ theme_config: themePayload }),
+            });
+            handleCurrentUserUpdated(res.user);
+          }}
         />
+      )}
+
+      {incomingCall && (
+        <div className="fixed bottom-5 right-5 z-[62] w-80 rounded-2xl border border-emerald-500/40 bg-[#111624] p-4 shadow-2xl space-y-3">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => openUserProfile(incomingCall.fromUser.id)}
+              title={`View @${incomingCall.fromUser.username}'s profile`}
+              className="rounded-full ring-2 ring-emerald-400/50 animate-pulse shrink-0"
+            >
+              <RelayAvatar user={incomingCall.fromUser} size="md" />
+            </button>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
+                <PhoneIncoming className="w-3.5 h-3.5" /> Incoming Voice Call
+              </div>
+              <div className="text-sm font-bold text-white truncate">
+                {currentUser.profile.theme_config?.viewerOverrides?.[String(incomingCall.fromUser.id)]?.customDisplayName?.trim() ||
+                  incomingCall.fromUser.profile.display_name}
+              </div>
+              <div className="text-xs text-slate-400 truncate">@{incomingCall.fromUser.username}</div>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                const call = incomingCall;
+                incomingRingStopRef.current?.();
+                incomingRingStopRef.current = null;
+                setIncomingCall(null);
+                sendWs({ type: 'voice:call_response', targetUserId: call.fromUser.id, room: call.roomKey, action: 'accept' });
+                const labelName =
+                  currentUser.profile.theme_config?.viewerOverrides?.[String(call.fromUser.id)]?.customDisplayName?.trim() ||
+                  call.fromUser.profile.display_name;
+                joinVoiceRoom(call.roomKey, `Call with ${labelName}`);
+              }}
+              className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-500 transition-colors"
+            >
+              <Phone className="w-3.5 h-3.5" /> Accept
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const call = incomingCall;
+                incomingRingStopRef.current?.();
+                incomingRingStopRef.current = null;
+                setIncomingCall(null);
+                sendWs({ type: 'voice:call_response', targetUserId: call.fromUser.id, room: call.roomKey, action: 'decline' });
+              }}
+              className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-red-600/90 px-3 py-2 text-xs font-semibold text-white hover:bg-red-500 transition-colors"
+            >
+              <PhoneOff className="w-3.5 h-3.5" /> Decline
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                incomingRingStopRef.current?.();
+                incomingRingStopRef.current = null;
+              }}
+              title="Silence ringtone"
+              className="rounded-lg border border-white/10 bg-white/5 p-2 text-slate-300 hover:bg-white/10 hover:text-white"
+            >
+              <VolumeX className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {actionToast && (
+        <div className="fixed bottom-4 right-4 z-[60] flex items-center gap-3 rounded-xl border border-red-500/35 bg-[#131722] px-4 py-2.5 text-xs text-red-200 shadow-2xl">
+          <span>{actionToast}</span>
+          <button
+            type="button"
+            onClick={() => setActionToast(null)}
+            className="text-slate-400 hover:text-white"
+            aria-label="Dismiss notice"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
       )}
 
       {reportTarget && (

@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Ban,
   Bell,
   CheckCircle2,
   Copy,
   Download,
+  Eye,
   Globe,
   Key,
   Laptop,
@@ -17,9 +19,9 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { formatLocalizedDateTime } from '../lib/time';
-import { RelayAvatar } from './AvatarAndBadge';
+import { ProfileCardSurface, RelayAvatar } from './AvatarAndBadge';
 import { ImageCropModal } from './ImageCropModal';
-import type { AuthUser, PresenceStatus } from '../types';
+import type { AuthUser, PresenceStatus, ProfileCardVisibility, ProfileViewPrivacy, PublicUser } from '../types';
 
 const SUPPORTED_LANGUAGES = [
   { code: 'en', label: 'English (Default)', available: true },
@@ -49,6 +51,9 @@ export function SettingsModal({
   currentUser,
   isDarkTheme,
   initialTab = 'account',
+  blockedUsers = [],
+  onRefreshSocial,
+  onOpenProfile,
   onToggleTheme,
   onClose,
   onUserUpdated,
@@ -57,6 +62,9 @@ export function SettingsModal({
   currentUser: AuthUser;
   isDarkTheme: boolean;
   initialTab?: 'account' | 'language' | 'privacy' | 'notifications' | 'security';
+  blockedUsers?: PublicUser[];
+  onRefreshSocial?: () => Promise<void>;
+  onOpenProfile?: (userId: number) => void;
   onToggleTheme: () => void;
   onClose: () => void;
   onUserUpdated: (user: AuthUser) => void;
@@ -77,6 +85,26 @@ export function SettingsModal({
 
   const [privacyDm, setPrivacyDm] = useState(currentUser.profile.privacy_dm);
   const [privacyFriendReq, setPrivacyFriendReq] = useState(currentUser.profile.privacy_friend_req);
+  const [privacyProfileView, setPrivacyProfileView] = useState<ProfileViewPrivacy>(
+    currentUser.profile.privacy_profile_view || 'everyone'
+  );
+  const [profileCardVisibility, setProfileCardVisibility] = useState<ProfileCardVisibility>(
+    currentUser.profile.profile_card_visibility || 'full'
+  );
+  const [showTimezone, setShowTimezone] = useState(currentUser.profile.show_timezone !== 0);
+  const [previewViewerRole, setPreviewViewerRole] = useState<'stranger' | 'mutual' | 'friend' | 'blocked'>('stranger');
+
+  const [showBlockSectionOnProfiles, setShowBlockSectionOnProfiles] = useState(
+    currentUser.profile.theme_config?.blockSettings?.showBlockSectionOnProfiles !== false
+  );
+  const [defaultHideBlockedTheme, setDefaultHideBlockedTheme] = useState(
+    currentUser.profile.theme_config?.blockSettings?.defaultHideBlockedTheme !== false
+  );
+  const [hideBlockedMessages, setHideBlockedMessages] = useState(
+    Boolean(currentUser.profile.theme_config?.blockSettings?.hideBlockedMessages)
+  );
+  const [blockUsername, setBlockUsername] = useState('');
+  const [blockBusy, setBlockBusy] = useState(false);
 
   const [soundNotif, setSoundNotif] = useState(currentUser.profile.sound_notifications !== 0);
   const [desktopNotif, setDesktopNotif] = useState(currentUser.profile.desktop_notifications !== 0);
@@ -147,9 +175,19 @@ export function SettingsModal({
           time_format: timeFormat,
           privacy_dm: privacyDm,
           privacy_friend_req: privacyFriendReq,
+          privacy_profile_view: privacyProfileView,
+          profile_card_visibility: profileCardVisibility,
+          show_timezone: showTimezone,
           sound_notifications: soundNotif,
           desktop_notifications: desktopNotif,
           dnd_mode: dndMode,
+          theme_config: {
+            blockSettings: {
+              showBlockSectionOnProfiles,
+              defaultHideBlockedTheme,
+              hideBlockedMessages,
+            },
+          },
         }),
       });
       onUserUpdated(res.user);
@@ -158,6 +196,44 @@ export function SettingsModal({
       setMsg({ type: 'err', text: err.message });
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleBlockByUsername = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetName = blockUsername.trim().replace(/^@/, '');
+    if (!targetName) return;
+    setBlockBusy(true);
+    setMsg(null);
+    try {
+      const found = await api<{ users: PublicUser[] }>(`/users/search?q=${encodeURIComponent(targetName)}`);
+      const exact = found.users.find((u) => u.username.toLowerCase() === targetName.toLowerCase());
+      if (!exact) {
+        setMsg({ type: 'err', text: `No user found with exact username @${targetName}.` });
+        return;
+      }
+      await api(`/users/${exact.id}/block`, { method: 'POST' });
+      setBlockUsername('');
+      if (onRefreshSocial) await onRefreshSocial();
+      setMsg({ type: 'ok', text: `Blocked @${exact.username}.` });
+    } catch (err: any) {
+      setMsg({ type: 'err', text: err.message });
+    } finally {
+      setBlockBusy(false);
+    }
+  };
+
+  const handleUnblockUser = async (userId: number, username: string) => {
+    setBlockBusy(true);
+    setMsg(null);
+    try {
+      await api(`/users/${userId}/block`, { method: 'DELETE' });
+      if (onRefreshSocial) await onRefreshSocial();
+      setMsg({ type: 'ok', text: `Unblocked @${username}.` });
+    } catch (err: any) {
+      setMsg({ type: 'err', text: err.message });
+    } finally {
+      setBlockBusy(false);
     }
   };
 
@@ -447,10 +523,32 @@ export function SettingsModal({
             {tab === 'account' && (
               <div className="space-y-4">
                 <div className="flex items-center gap-4">
-                  <RelayAvatar user={{ ...currentUser, profile: { ...currentUser.profile, avatar_url: avatarUrl } }} size="lg" />
+                  <button
+                    type="button"
+                    onClick={() => onOpenProfile?.(currentUser.id)}
+                    title="View your full profile"
+                    className="rounded-full ring-2 ring-transparent hover:ring-blue-500/60 transition-all shrink-0"
+                  >
+                    <RelayAvatar user={{ ...currentUser, profile: { ...currentUser.profile, avatar_url: avatarUrl } }} size="lg" />
+                  </button>
                   <div className="space-y-1.5">
-                    <div className="text-sm font-semibold text-white">@{currentUser.username} · {currentUser.email}</div>
+                    <button
+                      type="button"
+                      onClick={() => onOpenProfile?.(currentUser.id)}
+                      className="text-left text-sm font-semibold text-white hover:underline"
+                    >
+                      @{currentUser.username} · {currentUser.email}
+                    </button>
                     <div className="flex flex-wrap items-center gap-2">
+                      {onOpenProfile && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenProfile(currentUser.id)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-blue-500/35 bg-blue-600/15 px-3 py-1.5 text-xs font-medium text-blue-200 hover:bg-blue-600/25"
+                        >
+                          <Eye className="w-3.5 h-3.5" /> View My Profile
+                        </button>
+                      )}
                       <label className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-slate-200 hover:bg-white/10 cursor-pointer">
                         <Upload className="w-3.5 h-3.5" /> Upload Profile Picture
                         <input type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" onChange={handleAvatarUpload} className="hidden" />
@@ -620,41 +718,310 @@ export function SettingsModal({
               </div>
             )}
 
-            {tab === 'privacy' && (
-              <div className="space-y-4">
-                <div>
-                  <label className="block text-xs text-slate-300 mb-1">Who can send you Direct Messages</label>
-                  <select
-                    value={privacyDm}
-                    onChange={(e) => setPrivacyDm(e.target.value as any)}
-                    className="w-full rounded-lg border border-white/10 bg-[#090B10] px-3 py-2 text-sm text-white"
+            {tab === 'privacy' && (() => {
+              const previewAllowed =
+                previewViewerRole === 'blocked'
+                  ? false
+                  : privacyProfileView === 'everyone'
+                  ? true
+                  : privacyProfileView === 'mutuals'
+                  ? previewViewerRole === 'mutual' || previewViewerRole === 'friend'
+                  : privacyProfileView === 'friends'
+                  ? previewViewerRole === 'friend'
+                  : false;
+
+              const previewUser: PublicUser = !previewAllowed
+                ? {
+                    ...currentUser,
+                    badges: [],
+                    profile: {
+                      ...currentUser.profile,
+                      display_name: displayName || currentUser.profile.display_name,
+                      bio: '',
+                      custom_status: '',
+                      banner_url: '',
+                      accent_color: '#3B82F6',
+                      profile_theme: 'obsidian',
+                      profile_decoration: 'none',
+                      profile_effect: 'none',
+                      theme_config: {},
+                    },
+                  }
+                : profileCardVisibility === 'minimal'
+                ? {
+                    ...currentUser,
+                    profile: {
+                      ...currentUser.profile,
+                      display_name: displayName || currentUser.profile.display_name,
+                      bio,
+                      custom_status: customStatus,
+                      banner_url: '',
+                      accent_color: '#3B82F6',
+                      profile_theme: 'obsidian',
+                      profile_decoration: 'none',
+                      profile_effect: 'none',
+                      theme_config: {},
+                    },
+                  }
+                : {
+                    ...currentUser,
+                    profile: {
+                      ...currentUser.profile,
+                      display_name: displayName || currentUser.profile.display_name,
+                      bio,
+                      custom_status: customStatus,
+                    },
+                  };
+
+              return (
+                <div className="space-y-5">
+                  <div className="rounded-xl border border-white/10 bg-[#090B10] p-4 space-y-4">
+                    <div>
+                      <h4 className="text-xs font-semibold text-white">Profile Visibility & How Others See You</h4>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        Choose who can view your full profile details and whether others see your custom Relay Boost look or a clean standard card.
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs text-slate-300 mb-1">Who can view your full profile</label>
+                        <select
+                          value={privacyProfileView}
+                          onChange={(e) => setPrivacyProfileView(e.target.value as ProfileViewPrivacy)}
+                          className="w-full rounded-lg border border-white/10 bg-[#10131C] px-3 py-2 text-xs text-white"
+                        >
+                          <option value="everyone">Everyone on Relay</option>
+                          <option value="mutuals">Friends & Shared Community Members</option>
+                          <option value="friends">Friends Only</option>
+                          <option value="nobody">Limited Card Only (Private)</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs text-slate-300 mb-1">How others see your profile card</label>
+                        <select
+                          value={profileCardVisibility}
+                          onChange={(e) => setProfileCardVisibility(e.target.value as ProfileCardVisibility)}
+                          className="w-full rounded-lg border border-white/10 bg-[#10131C] px-3 py-2 text-xs text-white"
+                        >
+                          <option value="full">Full Custom Look (Banner, Theme & Effects)</option>
+                          <option value="minimal">Clean Standard Card (Hide Decorations & Banner)</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs text-slate-300 mb-1">Who can send you Direct Messages</label>
+                        <select
+                          value={privacyDm}
+                          onChange={(e) => setPrivacyDm(e.target.value as any)}
+                          className="w-full rounded-lg border border-white/10 bg-[#10131C] px-3 py-2 text-xs text-white"
+                        >
+                          <option value="everyone">Everyone on Relay</option>
+                          <option value="friends">Friends Only</option>
+                          <option value="nobody">Nobody</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs text-slate-300 mb-1">Who can send you Friend Requests</label>
+                        <select
+                          value={privacyFriendReq}
+                          onChange={(e) => setPrivacyFriendReq(e.target.value as any)}
+                          className="w-full rounded-lg border border-white/10 bg-[#10131C] px-3 py-2 text-xs text-white"
+                        >
+                          <option value="everyone">Everyone</option>
+                          <option value="mutuals">Mutual Community Members Only</option>
+                          <option value="nobody">Nobody</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <label className="flex items-center justify-between rounded-lg border border-white/10 bg-[#10131C] px-3.5 py-2.5 text-xs cursor-pointer">
+                      <span className="text-slate-200">Show your local timezone on your profile</span>
+                      <input
+                        type="checkbox"
+                        checked={showTimezone}
+                        onChange={(e) => setShowTimezone(e.target.checked)}
+                        className="accent-blue-500"
+                      />
+                    </label>
+                  </div>
+
+                  {/* Live Visibility Preview */}
+                  <div className="rounded-xl border border-white/10 bg-[#090B10] p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Eye className="w-4 h-4 text-blue-400" />
+                        <span className="text-xs font-semibold text-white">Preview How Others See Your Profile</span>
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {([
+                          { id: 'stranger', label: 'Everyone' },
+                          { id: 'mutual', label: 'Mutual Member' },
+                          { id: 'friend', label: 'Friend' },
+                          { id: 'blocked', label: 'Blocked' },
+                        ] as const).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setPreviewViewerRole(opt.id)}
+                            className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                              previewViewerRole === opt.id
+                                ? 'bg-blue-600 text-white'
+                                : 'bg-white/5 text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {!previewAllowed && (
+                      <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+                        This viewer sees a restricted card only (bio, status, badges, banner, and custom theme are hidden).
+                      </div>
+                    )}
+                    {previewAllowed && profileCardVisibility === 'minimal' && (
+                      <div className="rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-2 text-[11px] text-blue-200">
+                        Clean Standard Card mode is active: others see your name, bio, and badges without decorative banners or effects.
+                      </div>
+                    )}
+
+                    <div className="max-w-sm mx-auto">
+                      <ProfileCardSurface user={previewUser}>
+                        {previewAllowed && previewUser.profile.bio ? (
+                          <p className="mt-2 text-xs text-slate-200/90 leading-relaxed">{previewUser.profile.bio}</p>
+                        ) : !previewAllowed ? (
+                          <p className="mt-2 text-xs text-slate-400 italic">
+                            Full profile restricted by privacy settings.
+                          </p>
+                        ) : null}
+                      </ProfileCardSurface>
+                    </div>
+                  </div>
+
+                  {/* Block & Viewer Settings (Only For You) */}
+                  <div className="rounded-xl border border-white/10 bg-[#090B10] p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <Ban className="w-4 h-4 text-amber-400" />
+                          <h4 className="text-xs font-semibold text-white">Block Settings & Viewer Controls</h4>
+                        </div>
+                        <p className="text-[11px] text-slate-400 mt-0.5">
+                          Only visible to you — customize how blocks and other people&apos;s profiles appear on your screen.
+                        </p>
+                      </div>
+                      <span className="rounded-md border border-blue-500/30 bg-blue-500/10 px-2 py-0.5 text-[10px] font-medium text-blue-300">
+                        Only For You
+                      </span>
+                    </div>
+
+                    <div className="space-y-2">
+                      <label className="flex items-center justify-between rounded-lg border border-white/10 bg-[#10131C] px-3.5 py-2.5 text-xs cursor-pointer">
+                        <span className="text-slate-200">Show easy Block &amp; View Settings panel on profile cards</span>
+                        <input
+                          type="checkbox"
+                          checked={showBlockSectionOnProfiles}
+                          onChange={(e) => setShowBlockSectionOnProfiles(e.target.checked)}
+                          className="accent-blue-500"
+                        />
+                      </label>
+                      <label className="flex items-center justify-between rounded-lg border border-white/10 bg-[#10131C] px-3.5 py-2.5 text-xs cursor-pointer">
+                        <span className="text-slate-200">Hide custom themes &amp; effects on blocked/muted users (Only for you)</span>
+                        <input
+                          type="checkbox"
+                          checked={defaultHideBlockedTheme}
+                          onChange={(e) => setDefaultHideBlockedTheme(e.target.checked)}
+                          className="accent-blue-500"
+                        />
+                      </label>
+                      <label className="flex items-center justify-between rounded-lg border border-white/10 bg-[#10131C] px-3.5 py-2.5 text-xs cursor-pointer">
+                        <span className="text-slate-200">Collapse messages from blocked users in channels (Only for you)</span>
+                        <input
+                          type="checkbox"
+                          checked={hideBlockedMessages}
+                          onChange={(e) => setHideBlockedMessages(e.target.checked)}
+                          className="accent-blue-500"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="border-t border-white/10 pt-3 space-y-2.5">
+                      <form onSubmit={handleBlockByUsername} className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={blockUsername}
+                          onChange={(e) => setBlockUsername(e.target.value)}
+                          placeholder="Block account by @username"
+                          className="flex-1 rounded-lg border border-white/10 bg-[#10131C] px-3 py-1.5 text-xs text-white placeholder-slate-500"
+                        />
+                        <button
+                          type="submit"
+                          disabled={blockBusy || !blockUsername.trim()}
+                          className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
+                        >
+                          Block User
+                        </button>
+                      </form>
+
+                      {blockedUsers.length === 0 ? (
+                        <p className="text-[11px] text-slate-500">You have not blocked any accounts.</p>
+                      ) : (
+                        <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                          {blockedUsers.map((bu) => (
+                            <div
+                              key={bu.id}
+                              className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#10131C] px-3 py-2 text-xs"
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <RelayAvatar user={bu} size="xs" showPresence={false} />
+                                <div className="min-w-0">
+                                  <span className="font-medium text-white truncate block">{bu.profile.display_name}</span>
+                                  <span className="text-[11px] text-slate-400">@{bu.username}</span>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                {onOpenProfile && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      onClose();
+                                      onOpenProfile(bu.id);
+                                    }}
+                                    className="rounded-md border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] text-slate-200 hover:bg-white/10"
+                                  >
+                                    Inspect
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  disabled={blockBusy}
+                                  onClick={() => handleUnblockUser(bu.id, bu.username)}
+                                  className="rounded-md border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] text-amber-200 hover:bg-amber-500/20"
+                                >
+                                  Unblock
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <button
+                    onClick={saveProfileSettings}
+                    disabled={saving}
+                    className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-500 disabled:opacity-50"
                   >
-                    <option value="everyone">Everyone on Relay</option>
-                    <option value="friends">Friends Only</option>
-                    <option value="nobody">Nobody</option>
-                  </select>
+                    {saving ? 'Saving...' : 'Save Privacy & Block Preferences'}
+                  </button>
                 </div>
-                <div>
-                  <label className="block text-xs text-slate-300 mb-1">Who can send you Friend Requests</label>
-                  <select
-                    value={privacyFriendReq}
-                    onChange={(e) => setPrivacyFriendReq(e.target.value as any)}
-                    className="w-full rounded-lg border border-white/10 bg-[#090B10] px-3 py-2 text-sm text-white"
-                  >
-                    <option value="everyone">Everyone</option>
-                    <option value="mutuals">Mutual Community Members Only</option>
-                    <option value="nobody">Nobody</option>
-                  </select>
-                </div>
-                <button
-                  onClick={saveProfileSettings}
-                  disabled={saving}
-                  className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-500"
-                >
-                  Save Privacy Preferences
-                </button>
-              </div>
-            )}
+              );
+            })()}
 
             {tab === 'notifications' && (
               <div className="space-y-3">

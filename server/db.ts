@@ -51,6 +51,8 @@ export function initDatabase() {
       message_style TEXT NOT NULL DEFAULT 'cozy',
       privacy_dm TEXT NOT NULL DEFAULT 'everyone',
       privacy_friend_req TEXT NOT NULL DEFAULT 'everyone',
+      privacy_profile_view TEXT NOT NULL DEFAULT 'everyone',
+      profile_card_visibility TEXT NOT NULL DEFAULT 'full',
       show_timezone INTEGER NOT NULL DEFAULT 1,
       sound_notifications INTEGER NOT NULL DEFAULT 1,
       desktop_notifications INTEGER NOT NULL DEFAULT 0,
@@ -487,6 +489,12 @@ export function initDatabase() {
   }
   if (!profileCols.includes('status_expires_at')) {
     db.exec(`ALTER TABLE profiles ADD COLUMN status_expires_at TEXT`);
+  }
+  if (!profileCols.includes('privacy_profile_view')) {
+    db.exec(`ALTER TABLE profiles ADD COLUMN privacy_profile_view TEXT NOT NULL DEFAULT 'everyone'`);
+  }
+  if (!profileCols.includes('profile_card_visibility')) {
+    db.exec(`ALTER TABLE profiles ADD COLUMN profile_card_visibility TEXT NOT NULL DEFAULT 'full'`);
   }
 
   const savedThemeCols = (db.prepare(`PRAGMA table_info(saved_themes)`).all() as { name: string }[]).map((c) => c.name);

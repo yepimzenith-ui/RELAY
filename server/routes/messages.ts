@@ -228,6 +228,32 @@ router.post('/messages', requireAuth, requireNotTimedOut, (req: AuthenticatedReq
     if (!canAccessConversation(me, convId)) {
       return res.status(403).json({ error: 'No access to this conversation.' });
     }
+    const conv = db.prepare(`SELECT type FROM conversations WHERE id = ?`).get(convId) as { type: string } | undefined;
+    if (conv?.type === 'dm') {
+      const other = db
+        .prepare(`SELECT user_id FROM conversation_participants WHERE conversation_id = ? AND user_id != ? LIMIT 1`)
+        .get(convId, me) as { user_id: number } | undefined;
+      if (other) {
+        const iBlocked = db
+          .prepare(`SELECT 1 FROM blocks WHERE blocker_id = ? AND blocked_id = ?`)
+          .get(me, other.user_id);
+        if (iBlocked) {
+          return res.status(403).json({
+            error: 'You blocked this user. Unblock them before sending messages.',
+            code: 'DM_BLOCKED_BY_ME',
+          });
+        }
+        const theyBlocked = db
+          .prepare(`SELECT 1 FROM blocks WHERE blocker_id = ? AND blocked_id = ?`)
+          .get(other.user_id, me);
+        if (theyBlocked) {
+          return res.status(403).json({
+            error: 'Message could not be delivered because this user has blocked you.',
+            code: 'DM_BLOCKED_BY_OTHER',
+          });
+        }
+      }
+    }
     room = `conv:${convId}`;
   } else {
     return res.status(400).json({ error: 'Target channel or conversation required.' });
@@ -258,6 +284,10 @@ router.post('/messages', requireAuth, requireNotTimedOut, (req: AuthenticatedReq
       SELECT user_id, is_muted FROM conversation_participants WHERE conversation_id = ? AND user_id != ?
     `).all(Number(conversationId), me) as { user_id: number; is_muted: number }[];
     for (const o of others) {
+      const blockedByRecipient = db
+        .prepare(`SELECT 1 FROM blocks WHERE blocker_id = ? AND blocked_id = ?`)
+        .get(o.user_id, me);
+      if (blockedByRecipient) continue;
       realtimeHub.sendToUser(o.user_id, 'conversation:message', { conversationId: Number(conversationId), message });
       if (!o.is_muted) {
         db.prepare(`

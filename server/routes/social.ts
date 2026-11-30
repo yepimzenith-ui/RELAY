@@ -44,21 +44,164 @@ router.get('/users/search', requireAuth, (req: AuthenticatedRequest, res) => {
 });
 
 router.get('/users/:id/profile', requireAuth, (req: AuthenticatedRequest, res) => {
+  const viewer = req.authUser!;
   const targetId = Number(req.params.id);
   if (!Number.isFinite(targetId)) return res.status(400).json({ error: 'Invalid user ID.' });
   const online = realtimeHub.getOnlineUserIds();
   const user = hydratePublicUser(targetId, online);
   if (!user) return res.status(404).json({ error: 'User not found.' });
 
-  const isFriend = areFriends(req.authUser!.id, targetId);
-  const isBlocked = Boolean(db.prepare(`SELECT 1 FROM blocks WHERE blocker_id = ? AND blocked_id = ?`).get(req.authUser!.id, targetId));
-  const mutualCommunities = db.prepare(`
-    SELECT c.id, c.name, c.icon_url FROM communities c
-    JOIN community_members cm1 ON cm1.community_id = c.id AND cm1.user_id = ?
-    JOIN community_members cm2 ON cm2.community_id = c.id AND cm2.user_id = ?
-  `).all(req.authUser!.id, targetId);
+  const isSelf = viewer.id === targetId;
+  const isStaffViewer = viewer.role === 'owner' || (viewer.role === 'moderator' && viewer.permissions?.is_disabled !== 1);
+  const isFriend = !isSelf && areFriends(viewer.id, targetId);
+  const isBlocked = !isSelf && Boolean(db.prepare(`SELECT 1 FROM blocks WHERE blocker_id = ? AND blocked_id = ?`).get(viewer.id, targetId));
+  const blockedEither = !isSelf && isBlockedEitherWay(viewer.id, targetId);
+  const mutualCommunities = isSelf
+    ? []
+    : (db.prepare(`
+        SELECT c.id, c.name, c.icon_url FROM communities c
+        JOIN community_members cm1 ON cm1.community_id = c.id AND cm1.user_id = ?
+        JOIN community_members cm2 ON cm2.community_id = c.id AND cm2.user_id = ?
+      `).all(viewer.id, targetId) as { id: number; name: string; icon_url: string }[]);
+  const hasMutual = mutualCommunities.length > 0;
 
-  res.json({ user, isFriend, isBlocked, mutualCommunities });
+  const profileViewPolicy = (user.profile.privacy_profile_view || 'everyone') as 'everyone' | 'mutuals' | 'friends' | 'nobody';
+  const profileCardVisibility = (user.profile.profile_card_visibility || 'full') as 'full' | 'minimal';
+
+  let canViewFull = true;
+  let restrictionReason: string | undefined;
+
+  if (!isSelf && !isStaffViewer) {
+    if (blockedEither) {
+      canViewFull = false;
+      restrictionReason = isBlocked
+        ? 'Full profile is hidden because you have blocked this account.'
+        : 'Full profile is unavailable due to block settings.';
+    } else if (profileViewPolicy === 'nobody') {
+      canViewFull = false;
+      restrictionReason = 'This user limits their profile to a minimal public card.';
+    } else if (profileViewPolicy === 'friends' && !isFriend) {
+      canViewFull = false;
+      restrictionReason = 'Only friends can view this user’s full profile.';
+    } else if (profileViewPolicy === 'mutuals' && !isFriend && !hasMutual) {
+      canViewFull = false;
+      restrictionReason = 'Only friends and shared community members can view this user’s full profile.';
+    }
+  }
+
+  let returnedUser = user;
+  let returnedMutuals = mutualCommunities;
+
+  if (!canViewFull) {
+    returnedUser = {
+      ...user,
+      profile_restricted: true,
+      restriction_reason: restrictionReason,
+      badges: [],
+      profile: {
+        ...user.profile,
+        bio: '',
+        custom_status: '',
+        banner_url: '',
+        accent_color: '#3B82F6',
+        profile_theme: 'obsidian',
+        profile_decoration: 'none',
+        profile_effect: 'none',
+        show_timezone: 0,
+        theme_config: {},
+      },
+    };
+    returnedMutuals = [];
+  } else if (!isSelf && profileCardVisibility === 'minimal') {
+    returnedUser = {
+      ...user,
+      profile: {
+        ...user.profile,
+        banner_url: '',
+        accent_color: '#3B82F6',
+        profile_theme: 'obsidian',
+        profile_decoration: 'none',
+        profile_effect: 'none',
+        theme_config: {},
+      },
+    };
+  }
+
+  const dmPolicy = user.profile.privacy_dm || 'everyone';
+  const friendReqPolicy = user.profile.privacy_friend_req || 'everyone';
+
+  const canDm =
+    !isSelf &&
+    !blockedEither &&
+    dmPolicy !== 'nobody' &&
+    (dmPolicy !== 'friends' || isFriend);
+  const dmReason = isSelf
+    ? undefined
+    : blockedEither
+    ? 'Messaging is unavailable due to block settings.'
+    : dmPolicy === 'nobody'
+    ? 'This user has disabled direct messages.'
+    : dmPolicy === 'friends' && !isFriend
+    ? 'Only friends can message this user.'
+    : undefined;
+
+  const canFriendRequest =
+    !isSelf &&
+    !isFriend &&
+    !blockedEither &&
+    friendReqPolicy !== 'nobody' &&
+    (friendReqPolicy !== 'mutuals' || hasMutual);
+  const friendRequestReason = isSelf
+    ? undefined
+    : isFriend
+    ? 'Already friends.'
+    : blockedEither
+    ? 'Cannot send friend request due to block settings.'
+    : friendReqPolicy === 'nobody'
+    ? 'This user is not accepting friend requests.'
+    : friendReqPolicy === 'mutuals' && !hasMutual
+    ? 'Only shared community members can send friend requests.'
+    : undefined;
+
+  let friendRequestStatus: 'none' | 'incoming' | 'outgoing' | 'friends' = isFriend ? 'friends' : 'none';
+  let friendRequestId: number | null = null;
+  if (!isSelf && !isFriend) {
+    const incoming = db
+      .prepare(`SELECT id FROM friend_requests WHERE sender_id = ? AND receiver_id = ? AND status = 'pending'`)
+      .get(targetId, viewer.id) as { id: number } | undefined;
+    if (incoming) {
+      friendRequestStatus = 'incoming';
+      friendRequestId = incoming.id;
+    } else {
+      const outgoing = db
+        .prepare(`SELECT id FROM friend_requests WHERE sender_id = ? AND receiver_id = ? AND status = 'pending'`)
+        .get(viewer.id, targetId) as { id: number } | undefined;
+      if (outgoing) {
+        friendRequestStatus = 'outgoing';
+        friendRequestId = outgoing.id;
+      }
+    }
+  }
+
+  res.json({
+    user: returnedUser,
+    isFriend,
+    isBlocked,
+    mutualCommunities: returnedMutuals,
+    viewerAccess: {
+      iBlockedThem: isBlocked,
+      canDm,
+      dmReason,
+      canFriendRequest,
+      friendRequestReason,
+      friendRequestStatus,
+      friendRequestId,
+      dmPolicy,
+      friendReqPolicy,
+      profileViewPolicy,
+      profileCardVisibility,
+    },
+  });
 });
 
 router.get('/friends', requireAuth, (req: AuthenticatedRequest, res) => {
@@ -199,20 +342,38 @@ router.delete('/friends/:userId', requireAuth, (req: AuthenticatedRequest, res) 
 router.post('/users/:id/block', requireAuth, (req: AuthenticatedRequest, res) => {
   const targetId = Number(req.params.id);
   const me = req.authUser!.id;
+  if (!Number.isInteger(targetId) || targetId <= 0) {
+    return res.status(400).json({ error: 'Invalid user ID.' });
+  }
   if (targetId === me) return res.status(400).json({ error: 'Cannot block yourself.' });
+  const targetExists = db.prepare(`SELECT id FROM users WHERE id = ?`).get(targetId);
+  if (!targetExists) return res.status(404).json({ error: 'User not found.' });
+
   const [uA, uB] = me < targetId ? [me, targetId] : [targetId, me];
   db.transaction(() => {
     db.prepare(`INSERT OR IGNORE INTO blocks (blocker_id, blocked_id) VALUES (?, ?)`).run(me, targetId);
     db.prepare(`DELETE FROM friends WHERE user_a = ? AND user_b = ?`).run(uA, uB);
     db.prepare(`DELETE FROM friend_requests WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?)`).run(me, targetId, targetId, me);
   })();
-  res.json({ ok: true });
+  realtimeHub.sendToUser(me, 'friend:updated', { user_id: targetId });
+  realtimeHub.sendToUser(targetId, 'friend:updated', { user_id: me });
+  realtimeHub.sendToUser(me, 'conversation:updated', { user_id: targetId });
+  realtimeHub.sendToUser(targetId, 'conversation:updated', { user_id: me });
+  res.json({ ok: true, blocked: true });
 });
 
 router.delete('/users/:id/block', requireAuth, (req: AuthenticatedRequest, res) => {
   const targetId = Number(req.params.id);
-  db.prepare(`DELETE FROM blocks WHERE blocker_id = ? AND blocked_id = ?`).run(req.authUser!.id, targetId);
-  res.json({ ok: true });
+  const me = req.authUser!.id;
+  if (!Number.isInteger(targetId) || targetId <= 0) {
+    return res.status(400).json({ error: 'Invalid user ID.' });
+  }
+  db.prepare(`DELETE FROM blocks WHERE blocker_id = ? AND blocked_id = ?`).run(me, targetId);
+  realtimeHub.sendToUser(me, 'friend:updated', { user_id: targetId });
+  realtimeHub.sendToUser(targetId, 'friend:updated', { user_id: me });
+  realtimeHub.sendToUser(me, 'conversation:updated', { user_id: targetId });
+  realtimeHub.sendToUser(targetId, 'conversation:updated', { user_id: me });
+  res.json({ ok: true, blocked: false });
 });
 
 // Conversations (DMs & Group Chats)
@@ -246,12 +407,25 @@ router.get('/conversations', requireAuth, (req: AuthenticatedRequest, res) => {
       WHERE conversation_id = ? ORDER BY id DESC LIMIT 1
     `).get(c.id) as any;
 
+    let dm_block_state: 'none' | 'blocked_by_me' | 'blocked_by_other' = 'none';
+    if (c.type === 'dm') {
+      const otherRow = partRows.find((p) => p.user_id !== me);
+      if (otherRow) {
+        if (db.prepare(`SELECT 1 FROM blocks WHERE blocker_id = ? AND blocked_id = ?`).get(me, otherRow.user_id)) {
+          dm_block_state = 'blocked_by_me';
+        } else if (db.prepare(`SELECT 1 FROM blocks WHERE blocker_id = ? AND blocked_id = ?`).get(otherRow.user_id, me)) {
+          dm_block_state = 'blocked_by_other';
+        }
+      }
+    }
+
     return {
       ...c,
       unread_count: unread.cnt,
       participants,
       read_states,
       last_message: lastMsg || null,
+      dm_block_state,
     };
   });
 

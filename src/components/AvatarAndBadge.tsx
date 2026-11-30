@@ -2,10 +2,15 @@ import React, { useEffect, useState } from 'react';
 import {
   Award,
   BadgeCheck,
+  Ban,
+  Check,
   Code2,
   Compass,
   Crown,
+  Eye,
+  EyeOff,
   Flag,
+  Lock,
   MessageSquare,
   Settings,
   Shield,
@@ -13,13 +18,24 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
+  UserCheck,
   UserMinus,
   UserPlus,
   Users,
+  VolumeX,
   X,
   Zap,
 } from 'lucide-react';
-import type { Badge, ProfileThemeConfig, PublicUser, ReportButtonConfig } from '../types';
+import type {
+  Badge,
+  BlockButtonConfig,
+  ProfileThemeConfig,
+  PublicUser,
+  ReportButtonConfig,
+  ViewerAccessInfo,
+  ViewerBlockSettings,
+  ViewerUserOverride,
+} from '../types';
 
 export const PRESENCE_COLORS: Record<string, string> = {
   online: 'bg-emerald-500',
@@ -356,6 +372,63 @@ export function ReportActionButton({
   );
 }
 
+export function BlockActionButton({
+  config,
+  isBlocked,
+  onClick,
+  disabled = false,
+  compact = false,
+}: {
+  config?: BlockButtonConfig | null;
+  isBlocked: boolean;
+  onClick?: () => void;
+  disabled?: boolean;
+  compact?: boolean;
+}) {
+  const variant = config?.variant || 'outlined';
+  const color = config?.color && /^#[0-9a-fA-F]{6}$/.test(config.color) ? config.color : '#F59E0B';
+  const blockLabel = (config?.label || '').trim() || 'Block';
+  const unblockLabel = (config?.unblockLabel || '').trim() || 'Unblock';
+  const activeLabel = isBlocked ? unblockLabel : blockLabel;
+  const showIcon = config?.showIcon !== false;
+
+  const style: React.CSSProperties =
+    variant === 'solid'
+      ? { backgroundColor: color, borderColor: color, color: '#FFFFFF' }
+      : variant === 'soft'
+      ? {
+          backgroundColor: hexToRgba(color, isBlocked ? 0.28 : 0.18),
+          borderColor: hexToRgba(color, isBlocked ? 0.65 : 0.45),
+          color,
+        }
+      : variant === 'minimal'
+      ? { color }
+      : {
+          backgroundColor: hexToRgba(color, isBlocked ? 0.2 : 0.08),
+          borderColor: hexToRgba(color, isBlocked ? 0.7 : 0.45),
+          color,
+        };
+
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      style={style}
+      className={`inline-flex items-center gap-1.5 font-medium transition-all whitespace-nowrap shrink-0 disabled:opacity-50 ${
+        variant === 'minimal'
+          ? 'px-1.5 py-1 text-xs hover:opacity-85'
+          : compact
+          ? 'rounded-lg border px-2.5 py-1.5 text-xs hover:brightness-110'
+          : 'rounded-lg border px-3 py-1.5 text-xs hover:brightness-110'
+      }`}
+    >
+      {showIcon && <Ban className="w-3.5 h-3.5 shrink-0" />}
+      <span>{activeLabel}</span>
+    </button>
+  );
+}
+
 export function ProfileCardSurface({
   user,
   topRightAction,
@@ -580,48 +653,228 @@ const REPORT_COLOR_PRESETS = [
   { label: 'Slate', hex: '#94A3B8' },
 ];
 
+const BLOCK_COLOR_PRESETS = [
+  { label: 'Amber', hex: '#F59E0B' },
+  { label: 'Crimson', hex: '#EF4444' },
+  { label: 'Rose', hex: '#F43F5E' },
+  { label: 'Indigo', hex: '#6366F1' },
+  { label: 'Slate', hex: '#94A3B8' },
+];
+
+const PREVIEW_THEME_OPTIONS: { id: NonNullable<ViewerUserOverride['customTheme']>; label: string }[] = [
+  { id: 'default', label: 'Keep their theme' },
+  { id: 'obsidian', label: 'Obsidian' },
+  { id: 'cobalt', label: 'Cobalt' },
+  { id: 'emerald', label: 'Emerald' },
+  { id: 'amber', label: 'Amber' },
+  { id: 'aurora', label: 'Aurora' },
+  { id: 'cyberpunk', label: 'Cyberpunk' },
+  { id: 'crimson', label: 'Crimson' },
+  { id: 'sakura', label: 'Sakura' },
+];
+
+const PREVIEW_EFFECT_OPTIONS: { id: NonNullable<ViewerUserOverride['customEffect']>; label: string }[] = [
+  { id: 'default', label: 'Keep their effect' },
+  { id: 'none', label: 'None' },
+  { id: 'aurora-drift', label: 'Aurora Drift' },
+  { id: 'starfield', label: 'Starfield' },
+  { id: 'grid-shimmer', label: 'Grid Shimmer' },
+  { id: 'neon-scan', label: 'Neon Scan' },
+  { id: 'sakura-drift', label: 'Sakura Drift' },
+  { id: 'ember-glow', label: 'Ember Glow' },
+];
+
+const PREVIEW_ACCENT_PRESETS = ['#3B82F6', '#10B981', '#F59E0B', '#EC4899', '#8B5CF6', '#EF4444'];
+
+export function hasActiveVisualPreviewOverride(ov?: ViewerUserOverride | null): boolean {
+  if (!ov) return false;
+  return Boolean(
+    ov.hideCustomLook ||
+      ov.previewAsBlocked ||
+      ov.customDisplayName ||
+      ov.customStatus ||
+      (ov.customTheme && ov.customTheme !== 'default') ||
+      ov.customAccentColor ||
+      (ov.customDecoration && ov.customDecoration !== 'default') ||
+      (ov.customEffect && ov.customEffect !== 'default') ||
+      (ov.customCardLayout && ov.customCardLayout !== 'default') ||
+      ov.hideBio ||
+      ov.hideBadges ||
+      ov.hideBanner
+  );
+}
+
+export function applyViewerUserOverride(
+  user: PublicUser,
+  override?: ViewerUserOverride | null,
+  isBlocked = false,
+  blockSettings?: ViewerBlockSettings
+): PublicUser {
+  if (!override && !isBlocked) return user;
+  if (override?.previewAsBlocked) {
+    return {
+      ...user,
+      badges: [],
+      profile_restricted: true,
+      restriction_reason: 'Only-for-you preview: viewing this profile as blocked/restricted.',
+      profile: {
+        ...user.profile,
+        display_name: override.customDisplayName || user.profile.display_name,
+        bio: '',
+        custom_status: '',
+        banner_url: '',
+        accent_color: '#3B82F6',
+        profile_theme: 'obsidian',
+        profile_decoration: 'none',
+        profile_effect: 'none',
+        theme_config: {},
+      },
+    };
+  }
+
+  const shouldHideTheme =
+    Boolean(override?.hideCustomLook) ||
+    ((isBlocked || Boolean(override?.muteUser)) && blockSettings?.defaultHideBlockedTheme !== false);
+
+  const baseThemeConfig: ProfileThemeConfig = shouldHideTheme ? {} : { ...(user.profile?.theme_config || {}) };
+  if (override?.customAccentColor) {
+    baseThemeConfig.accentColor = override.customAccentColor;
+    baseThemeConfig.primaryColor = override.customAccentColor;
+  }
+  if (override?.customCardLayout && override.customCardLayout !== 'default') {
+    baseThemeConfig.cardLayout = override.customCardLayout;
+  }
+  if (override?.customTheme && override.customTheme !== 'default') {
+    // Let the selected built-in theme take precedence cleanly
+    delete baseThemeConfig.backgroundColor;
+    delete baseThemeConfig.gradientEnabled;
+    delete baseThemeConfig.gradientColors;
+    delete baseThemeConfig.textColor;
+    delete baseThemeConfig.borderColor;
+  }
+
+  return {
+    ...user,
+    badges: override?.hideBadges ? [] : user.badges,
+    profile: {
+      ...user.profile,
+      display_name: override?.customDisplayName?.trim() || user.profile.display_name,
+      custom_status: override?.customStatus !== undefined && override.customStatus !== ''
+        ? override.customStatus
+        : user.profile.custom_status,
+      bio: override?.hideBio ? '' : user.profile.bio,
+      banner_url: override?.hideBanner || shouldHideTheme ? '' : user.profile.banner_url,
+      accent_color: override?.customAccentColor || (shouldHideTheme ? '#3B82F6' : user.profile.accent_color),
+      profile_theme:
+        override?.customTheme && override.customTheme !== 'default'
+          ? override.customTheme
+          : shouldHideTheme
+          ? 'obsidian'
+          : user.profile.profile_theme,
+      profile_decoration:
+        override?.customDecoration && override.customDecoration !== 'default'
+          ? override.customDecoration
+          : shouldHideTheme
+          ? 'none'
+          : user.profile.profile_decoration,
+      profile_effect:
+        override?.customEffect && override.customEffect !== 'default'
+          ? override.customEffect
+          : shouldHideTheme
+          ? 'none'
+          : user.profile.profile_effect,
+      theme_config: baseThemeConfig,
+    },
+  };
+}
+
 export function UserProfileModal({
   user,
   currentUserId,
   isFriend,
   isBlocked,
   mutualCommunities,
+  viewerAccess,
+  viewerOverride,
+  blockSettings,
   onClose,
   onStartDm,
   onAddFriend,
   onRemoveFriend,
+  onAcceptFriendRequest,
   onToggleBlock,
+  onSaveViewerOverride,
   onReport,
   canModerate,
   onOpenModUser,
   onEditLook,
   onEditProfile,
+  onOpenPrivacySettings,
   reportButtonConfig,
   onSaveReportButtonConfig,
+  blockButtonConfig,
+  onSaveBlockButtonConfig,
 }: {
   user: PublicUser;
   currentUserId: number;
   isFriend: boolean;
   isBlocked: boolean;
   mutualCommunities: { id: number; name: string; icon_url: string }[];
+  viewerAccess?: ViewerAccessInfo;
+  viewerOverride?: ViewerUserOverride;
+  blockSettings?: ViewerBlockSettings;
   onClose: () => void;
-  onStartDm: (userId: number) => void;
-  onAddFriend: (userId: number) => void;
-  onRemoveFriend: (userId: number) => void;
-  onToggleBlock: (userId: number, block: boolean) => void;
+  onStartDm: (userId: number) => Promise<void> | void;
+  onAddFriend: (userId: number) => Promise<void> | void;
+  onRemoveFriend: (userId: number) => Promise<void> | void;
+  onAcceptFriendRequest?: (requestId: number, userId: number) => Promise<void> | void;
+  onToggleBlock: (userId: number, block: boolean) => Promise<void> | void;
+  onSaveViewerOverride?: (targetUserId: number, override: ViewerUserOverride) => Promise<void>;
   onReport: (userId: number) => void;
   canModerate: boolean;
   onOpenModUser?: (userId: number) => void;
   onEditLook?: () => void;
   onEditProfile?: () => void;
+  onOpenPrivacySettings?: () => void;
   reportButtonConfig?: ReportButtonConfig;
   onSaveReportButtonConfig?: (cfg: ReportButtonConfig) => Promise<void>;
+  blockButtonConfig?: BlockButtonConfig;
+  onSaveBlockButtonConfig?: (cfg: BlockButtonConfig | null, scope: 'global' | 'user', targetUserId: number) => Promise<void>;
 }) {
   const isSelf = user.id === currentUserId;
   const [selectedBadgeId, setSelectedBadgeId] = useState<number | null>(null);
   const [showAllBadgesModal, setShowAllBadgesModal] = useState(false);
   const [customizingReport, setCustomizingReport] = useState(false);
   const [savingReportCfg, setSavingReportCfg] = useState(false);
+  const [customizingBlock, setCustomizingBlock] = useState(false);
+  const [savingBlockCfg, setSavingBlockCfg] = useState(false);
+  const [blockCfgScope, setBlockCfgScope] = useState<'user' | 'global'>('user');
+  const [showBlockPanel, setShowBlockPanel] = useState(false);
+  const [viewPanelTab, setViewPanelTab] = useState<'preview' | 'block'>('preview');
+  const [actionBusy, setActionBusy] = useState(false);
+  const [savingOverride, setSavingOverride] = useState(false);
+  const [actionFeedback, setActionFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  const makeOverrideState = (ov?: ViewerUserOverride): ViewerUserOverride => ({
+    hideCustomLook: Boolean(ov?.hideCustomLook),
+    muteUser: Boolean(ov?.muteUser),
+    previewAsBlocked: Boolean(ov?.previewAsBlocked),
+    customNote: ov?.customNote || '',
+    blockButton: ov?.blockButton || undefined,
+    customDisplayName: ov?.customDisplayName || '',
+    customStatus: ov?.customStatus || '',
+    customTheme: ov?.customTheme || 'default',
+    customAccentColor: ov?.customAccentColor || '',
+    customDecoration: ov?.customDecoration || 'default',
+    customEffect: ov?.customEffect || 'default',
+    customCardLayout: ov?.customCardLayout || 'default',
+    hideBio: Boolean(ov?.hideBio),
+    hideBadges: Boolean(ov?.hideBadges),
+    hideBanner: Boolean(ov?.hideBanner),
+  });
+
+  const [overrideDraft, setOverrideDraft] = useState<ViewerUserOverride>(() => makeOverrideState(viewerOverride));
+
   const [draftReportCfg, setDraftReportCfg] = useState<ReportButtonConfig>({
     variant: reportButtonConfig?.variant || 'outlined',
     color: reportButtonConfig?.color || '#EF4444',
@@ -630,10 +883,30 @@ export function UserProfileModal({
     showIcon: reportButtonConfig?.showIcon !== false,
   });
 
+  const resolvedBlockBase = viewerOverride?.blockButton || blockButtonConfig;
+  const [draftBlockCfg, setDraftBlockCfg] = useState<BlockButtonConfig>({
+    variant: resolvedBlockBase?.variant || 'outlined',
+    color: resolvedBlockBase?.color || '#F59E0B',
+    label: resolvedBlockBase?.label || 'Block',
+    unblockLabel: resolvedBlockBase?.unblockLabel || 'Unblock',
+    placement: resolvedBlockBase?.placement || 'footer',
+    showIcon: resolvedBlockBase?.showIcon !== false,
+  });
+
   useEffect(() => {
     setSelectedBadgeId(null);
     setShowAllBadgesModal(false);
+    setActionFeedback(null);
+    setShowBlockPanel(false);
+    setViewPanelTab('preview');
+    setCustomizingBlock(false);
+    setCustomizingReport(false);
+    setBlockCfgScope('user');
   }, [user.id]);
+
+  useEffect(() => {
+    setOverrideDraft(makeOverrideState(viewerOverride));
+  }, [user.id, viewerOverride]);
 
   useEffect(() => {
     setDraftReportCfg({
@@ -645,10 +918,45 @@ export function UserProfileModal({
     });
   }, [reportButtonConfig]);
 
+  useEffect(() => {
+    const base = viewerOverride?.blockButton || blockButtonConfig;
+    setDraftBlockCfg({
+      variant: base?.variant || 'outlined',
+      color: base?.color || '#F59E0B',
+      label: base?.label || 'Block',
+      unblockLabel: base?.unblockLabel || 'Unblock',
+      placement: base?.placement || 'footer',
+      showIcon: base?.showIcon !== false,
+    });
+  }, [user.id, viewerOverride?.blockButton, blockButtonConfig]);
+
   const activeReportCfg = customizingReport ? draftReportCfg : (reportButtonConfig || draftReportCfg);
   const placement = activeReportCfg.placement || 'footer';
-  const badges = user.badges || [];
+
+  const activeBlockCfg = customizingBlock ? draftBlockCfg : (viewerOverride?.blockButton || blockButtonConfig || draftBlockCfg);
+  const blockPlacement = activeBlockCfg.placement || 'footer';
+
+  const isPreviewingBlocked = !isSelf && Boolean(overrideDraft.previewAsBlocked);
+  const displayedUser: PublicUser = isSelf
+    ? user
+    : applyViewerUserOverride(user, overrideDraft, isBlocked, blockSettings);
+
+  const badges = displayedUser.badges || [];
   const activeBadge = badges.find((b) => b.id === selectedBadgeId) || null;
+  const displayedMutuals = isPreviewingBlocked ? [] : mutualCommunities;
+
+  const runAction = async (fn: () => Promise<void> | void, successMsg?: string) => {
+    setActionBusy(true);
+    setActionFeedback(null);
+    try {
+      await fn();
+      if (successMsg) setActionFeedback({ type: 'ok', text: successMsg });
+    } catch (err: any) {
+      setActionFeedback({ type: 'err', text: err?.message || 'Action could not be completed.' });
+    } finally {
+      setActionBusy(false);
+    }
+  };
 
   const handleSaveReportStyle = async () => {
     if (!onSaveReportButtonConfig) return;
@@ -662,16 +970,83 @@ export function UserProfileModal({
         showIcon: draftReportCfg.showIcon !== false,
       });
       setCustomizingReport(false);
+      setActionFeedback({ type: 'ok', text: 'Report button style saved.' });
+    } catch (err: any) {
+      setActionFeedback({ type: 'err', text: err?.message || 'Could not save report button style.' });
     } finally {
       setSavingReportCfg(false);
     }
   };
 
+  const handleSaveBlockStyle = async () => {
+    if (!onSaveBlockButtonConfig) return;
+    setSavingBlockCfg(true);
+    setActionFeedback(null);
+    try {
+      await onSaveBlockButtonConfig(
+        {
+          variant: draftBlockCfg.variant || 'outlined',
+          color: draftBlockCfg.color || '#F59E0B',
+          label: (draftBlockCfg.label || '').trim() || 'Block',
+          unblockLabel: (draftBlockCfg.unblockLabel || '').trim() || 'Unblock',
+          placement: draftBlockCfg.placement || 'footer',
+          showIcon: draftBlockCfg.showIcon !== false,
+        },
+        blockCfgScope,
+        user.id
+      );
+      setCustomizingBlock(false);
+      setActionFeedback({
+        type: 'ok',
+        text:
+          blockCfgScope === 'user'
+            ? `Block button style saved only for @${user.username} on your side.`
+            : 'Default block button style saved for all profiles on your side.',
+      });
+    } catch (err: any) {
+      setActionFeedback({ type: 'err', text: err?.message || 'Could not save block button style.' });
+    } finally {
+      setSavingBlockCfg(false);
+    }
+  };
+
+  const handleResetPerUserBlockStyle = async () => {
+    if (!onSaveBlockButtonConfig) return;
+    setSavingBlockCfg(true);
+    setActionFeedback(null);
+    try {
+      await onSaveBlockButtonConfig(null, 'user', user.id);
+      setCustomizingBlock(false);
+      setActionFeedback({ type: 'ok', text: `Reset @${user.username}'s block button to your global style.` });
+    } catch (err: any) {
+      setActionFeedback({ type: 'err', text: err?.message || 'Could not reset block button style.' });
+    } finally {
+      setSavingBlockCfg(false);
+    }
+  };
+
+  const handlePersistOverride = async (nextOverride: ViewerUserOverride, feedbackText: string) => {
+    setOverrideDraft(nextOverride);
+    if (!onSaveViewerOverride) return;
+    setSavingOverride(true);
+    setActionFeedback(null);
+    try {
+      await onSaveViewerOverride(user.id, nextOverride);
+      setActionFeedback({ type: 'ok', text: feedbackText });
+    } catch (err: any) {
+      setActionFeedback({ type: 'err', text: err?.message || 'Could not save viewer setting.' });
+    } finally {
+      setSavingOverride(false);
+    }
+  };
+
+  const friendReqStatus = viewerAccess?.friendRequestStatus || (isFriend ? 'friends' : 'none');
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" onClick={onClose}>
-      <div className="w-full max-w-md max-h-[92vh]" onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 z-[55] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" onClick={onClose}>
+      <div className="w-full max-w-md max-h-[92vh] overflow-y-auto rounded-xl shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <ProfileCardSurface
-          user={user}
+          user={displayedUser}
           scrollableBody
           topRightAction={
             <button
@@ -686,37 +1061,89 @@ export function UserProfileModal({
             !isSelf ? (
               <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
                 <button
-                  onClick={() => onStartDm(user.id)}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-blue-500 transition-colors whitespace-nowrap shrink-0"
+                  type="button"
+                  disabled={actionBusy}
+                  onClick={() => runAction(() => onStartDm(user.id))}
+                  title={viewerAccess?.dmReason || 'Send Direct Message'}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-60 ${
+                    viewerAccess && !viewerAccess.canDm
+                      ? 'border border-white/15 bg-white/10 text-slate-300 hover:bg-white/15'
+                      : 'bg-blue-600 text-white hover:bg-blue-500'
+                  }`}
                 >
                   <MessageSquare className="w-3.5 h-3.5" />
                   Message
                 </button>
                 {isFriend ? (
                   <button
-                    onClick={() => onRemoveFriend(user.id)}
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() => runAction(() => onRemoveFriend(user.id), `Removed @${user.username} from friends.`)}
                     title="Remove friend"
-                    className="rounded-lg border border-white/10 bg-white/5 p-2 text-slate-300 hover:bg-white/10 transition-colors"
+                    className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2.5 py-2 text-xs text-slate-300 hover:bg-white/10 transition-colors disabled:opacity-50"
                   >
-                    <UserMinus className="w-4 h-4" />
+                    <UserMinus className="w-3.5 h-3.5" />
                   </button>
+                ) : friendReqStatus === 'incoming' && viewerAccess?.friendRequestId && onAcceptFriendRequest ? (
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() =>
+                      runAction(
+                        () => onAcceptFriendRequest(viewerAccess.friendRequestId!, user.id),
+                        `Accepted friend request from @${user.username}.`
+                      )
+                    }
+                    title="Accept incoming friend request"
+                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-2 text-xs font-medium text-white hover:bg-emerald-500 transition-colors disabled:opacity-50"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    Accept
+                  </button>
+                ) : friendReqStatus === 'outgoing' ? (
+                  <span
+                    title="Friend request already sent"
+                    className="inline-flex items-center gap-1 rounded-lg border border-blue-500/30 bg-blue-500/10 px-2.5 py-2 text-xs text-blue-200"
+                  >
+                    <UserCheck className="w-3.5 h-3.5" />
+                    Pending
+                  </span>
                 ) : (
                   <button
-                    onClick={() => onAddFriend(user.id)}
-                    title="Send friend request"
-                    className="rounded-lg border border-white/10 bg-white/5 p-2 text-slate-300 hover:bg-white/10 transition-colors"
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() => runAction(() => onAddFriend(user.id), `Friend request sent to @${user.username}.`)}
+                    title={viewerAccess?.friendRequestReason || 'Send friend request'}
+                    className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2.5 py-2 text-xs text-slate-300 hover:bg-white/10 transition-colors disabled:opacity-50"
                   >
-                    <UserPlus className="w-4 h-4" />
+                    <UserPlus className="w-3.5 h-3.5" />
                   </button>
+                )}
+                {(blockPlacement === 'header' || blockPlacement === 'both') && (
+                  <BlockActionButton
+                    config={activeBlockCfg}
+                    isBlocked={isBlocked}
+                    disabled={actionBusy}
+                    onClick={() =>
+                      runAction(
+                        () => onToggleBlock(user.id, !isBlocked),
+                        !isBlocked
+                          ? `Blocked @${user.username}. Hidden on your side.`
+                          : `Unblocked @${user.username}.`
+                      )
+                    }
+                    compact
+                  />
                 )}
                 {(placement === 'header' || placement === 'both') && (
                   <ReportActionButton config={activeReportCfg} onClick={() => onReport(user.id)} compact />
                 )}
               </div>
-            ) : (onEditLook || onEditProfile) ? (
-              <div className="flex items-center gap-2 pt-2">
+            ) : (onEditLook || onEditProfile || onOpenPrivacySettings) ? (
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
                 {onEditLook && (
                   <button
+                    type="button"
                     onClick={onEditLook}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-500 transition-colors whitespace-nowrap shrink-0"
                   >
@@ -724,8 +1151,20 @@ export function UserProfileModal({
                     Customize Look
                   </button>
                 )}
+                {onOpenPrivacySettings && (
+                  <button
+                    type="button"
+                    onClick={onOpenPrivacySettings}
+                    title="Profile visibility & privacy settings"
+                    className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs text-slate-200 hover:bg-white/10 transition-colors"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    Visibility
+                  </button>
+                )}
                 {onEditProfile && (
                   <button
+                    type="button"
                     onClick={onEditProfile}
                     title="Account Settings"
                     className="rounded-lg border border-white/10 bg-white/5 p-1.5 text-slate-300 hover:bg-white/10 transition-colors"
@@ -740,15 +1179,56 @@ export function UserProfileModal({
             !isSelf ? (
               <div className="mt-4 border-t border-white/10 pt-3.5 space-y-3 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(blockPlacement === 'footer' || blockPlacement === 'both') && (
+                      <BlockActionButton
+                        config={activeBlockCfg}
+                        isBlocked={isBlocked}
+                        disabled={actionBusy}
+                        onClick={() =>
+                          runAction(
+                            () => onToggleBlock(user.id, !isBlocked),
+                            !isBlocked
+                              ? `Blocked @${user.username}. Hidden on your side.`
+                              : `Unblocked @${user.username}.`
+                          )
+                        }
+                      />
+                    )}
+                    {onSaveBlockButtonConfig && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCustomizingBlock((v) => !v);
+                          setCustomizingReport(false);
+                        }}
+                        title="Customise Block Button (Only For You)"
+                        className={`rounded-lg border p-1.5 transition-colors ${
+                          customizingBlock
+                            ? 'border-amber-500/50 bg-amber-600/20 text-amber-200'
+                            : 'border-white/10 bg-white/5 text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        <SlidersHorizontal className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+
                     <button
-                      onClick={() => onToggleBlock(user.id, !isBlocked)}
-                      className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 text-slate-200 hover:border-amber-400/40 hover:text-amber-300 transition-colors"
+                      type="button"
+                      onClick={() => setShowBlockPanel((v) => !v)}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 transition-colors ${
+                        showBlockPanel || hasActiveVisualPreviewOverride(overrideDraft) || overrideDraft.muteUser
+                          ? 'border-blue-500/40 bg-blue-500/15 text-blue-200'
+                          : 'border-white/10 bg-white/5 text-slate-300 hover:text-white'
+                      }`}
                     >
-                      {isBlocked ? 'Unblock User' : 'Block User'}
+                      <EyeOff className="w-3.5 h-3.5" />
+                      Preview &amp; Block (You)
                     </button>
+
                     {canModerate && onOpenModUser && user.role !== 'owner' && (
                       <button
+                        type="button"
                         onClick={() => onOpenModUser(user.id)}
                         className="inline-flex items-center gap-1 rounded-lg border border-blue-500/30 bg-blue-500/10 px-2.5 py-1.5 text-blue-300 hover:bg-blue-500/20 transition-colors"
                       >
@@ -765,7 +1245,10 @@ export function UserProfileModal({
                     {onSaveReportButtonConfig && (
                       <button
                         type="button"
-                        onClick={() => setCustomizingReport((v) => !v)}
+                        onClick={() => {
+                          setCustomizingReport((v) => !v);
+                          setCustomizingBlock(false);
+                        }}
                         title="Customise Report Button"
                         className={`rounded-lg border p-1.5 transition-colors ${
                           customizingReport
@@ -778,6 +1261,513 @@ export function UserProfileModal({
                     )}
                   </div>
                 </div>
+
+                {showBlockPanel && (
+                  <div className="rounded-xl border border-white/10 bg-black/45 p-3 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="font-semibold text-white flex items-center gap-1.5">
+                          <Sparkles className="w-3.5 h-3.5 text-blue-400" />
+                          <span>Only-For-You Preview &amp; Block</span>
+                        </div>
+                        <p className="text-[10px] text-slate-400">Changes how @{user.username} looks only for you — never alters their real account</p>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setViewPanelTab('preview')}
+                          className={`rounded-md px-2 py-1 text-[10px] font-medium transition-colors ${
+                            viewPanelTab === 'preview'
+                              ? 'bg-blue-600 text-white'
+                              : 'border border-white/10 bg-[#090B10] text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          Preview Look
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setViewPanelTab('block')}
+                          className={`rounded-md px-2 py-1 text-[10px] font-medium transition-colors ${
+                            viewPanelTab === 'block'
+                              ? 'bg-amber-600 text-white'
+                              : 'border border-white/10 bg-[#090B10] text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          Block &amp; Safety
+                        </button>
+                      </div>
+                    </div>
+
+                    {viewPanelTab === 'preview' ? (
+                      <div className="space-y-2.5">
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="block text-[10px] text-slate-400 mb-1">Nickname (Only You)</label>
+                            <input
+                              type="text"
+                              maxLength={40}
+                              value={overrideDraft.customDisplayName || ''}
+                              onChange={(e) => setOverrideDraft({ ...overrideDraft, customDisplayName: e.target.value })}
+                              placeholder={user.profile.display_name}
+                              className="w-full rounded-lg border border-white/10 bg-[#090B10] px-2 py-1.5 text-[11px] text-white placeholder-slate-500"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] text-slate-400 mb-1">Status Preview</label>
+                            <input
+                              type="text"
+                              maxLength={80}
+                              value={overrideDraft.customStatus || ''}
+                              onChange={(e) => setOverrideDraft({ ...overrideDraft, customStatus: e.target.value })}
+                              placeholder={user.profile.custom_status || 'Custom status...'}
+                              className="w-full rounded-lg border border-white/10 bg-[#090B10] px-2 py-1.5 text-[11px] text-white placeholder-slate-500"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="block text-[10px] text-slate-400 mb-1">Card Theme</label>
+                            <select
+                              value={overrideDraft.customTheme || 'default'}
+                              onChange={(e) => setOverrideDraft({ ...overrideDraft, customTheme: e.target.value as any })}
+                              className="w-full rounded-lg border border-white/10 bg-[#090B10] px-2 py-1.5 text-[11px] text-white"
+                            >
+                              {PREVIEW_THEME_OPTIONS.map((t) => (
+                                <option key={t.id} value={t.id}>{t.label}</option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-[10px] text-slate-400 mb-1">Card Layout</label>
+                            <select
+                              value={overrideDraft.customCardLayout || 'default'}
+                              onChange={(e) => setOverrideDraft({ ...overrideDraft, customCardLayout: e.target.value as any })}
+                              className="w-full rounded-lg border border-white/10 bg-[#090B10] px-2 py-1.5 text-[11px] text-white"
+                            >
+                              <option value="default">Keep their layout</option>
+                              <option value="standard">Standard</option>
+                              <option value="compact">Compact</option>
+                              <option value="centered">Centered</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="block text-[10px] text-slate-400 mb-1">Avatar Frame</label>
+                            <select
+                              value={overrideDraft.customDecoration || 'default'}
+                              onChange={(e) => setOverrideDraft({ ...overrideDraft, customDecoration: e.target.value as any })}
+                              className="w-full rounded-lg border border-white/10 bg-[#090B10] px-2 py-1.5 text-[11px] text-white"
+                            >
+                              <option value="default">Keep their frame</option>
+                              {AVATAR_DECORATIONS.map((d) => (
+                                <option key={d.id} value={d.id}>{d.label}</option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-[10px] text-slate-400 mb-1">Card Effect</label>
+                            <select
+                              value={overrideDraft.customEffect || 'default'}
+                              onChange={(e) => setOverrideDraft({ ...overrideDraft, customEffect: e.target.value as any })}
+                              className="w-full rounded-lg border border-white/10 bg-[#090B10] px-2 py-1.5 text-[11px] text-white"
+                            >
+                              {PREVIEW_EFFECT_OPTIONS.map((ef) => (
+                                <option key={ef.id} value={ef.id}>{ef.label}</option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#090B10] px-2.5 py-2">
+                          <span className="text-[11px] text-slate-300">Accent Colour Override</span>
+                          <div className="flex items-center gap-1.5">
+                            {PREVIEW_ACCENT_PRESETS.map((hex) => (
+                              <button
+                                key={hex}
+                                type="button"
+                                onClick={() => setOverrideDraft({ ...overrideDraft, customAccentColor: hex })}
+                                className={`h-4 w-4 rounded-full border ${
+                                  (overrideDraft.customAccentColor || '').toLowerCase() === hex.toLowerCase()
+                                    ? 'border-white scale-110'
+                                    : 'border-white/20'
+                                }`}
+                                style={{ backgroundColor: hex }}
+                              />
+                            ))}
+                            <input
+                              type="color"
+                              value={overrideDraft.customAccentColor || '#3B82F6'}
+                              onChange={(e) => setOverrideDraft({ ...overrideDraft, customAccentColor: e.target.value })}
+                              className="h-5 w-6 rounded border border-white/10 bg-transparent cursor-pointer"
+                            />
+                            {overrideDraft.customAccentColor && (
+                              <button
+                                type="button"
+                                onClick={() => setOverrideDraft({ ...overrideDraft, customAccentColor: '' })}
+                                className="text-[10px] text-slate-400 hover:text-white"
+                              >
+                                Clear
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <label className="flex items-center justify-between rounded-lg border border-white/10 bg-[#090B10] px-2.5 py-1.5 text-[11px] text-slate-200 cursor-pointer">
+                            <span>Hide custom theme</span>
+                            <input
+                              type="checkbox"
+                              checked={Boolean(overrideDraft.hideCustomLook)}
+                              onChange={(e) => setOverrideDraft({ ...overrideDraft, hideCustomLook: e.target.checked })}
+                              className="accent-blue-500"
+                            />
+                          </label>
+                          <label className="flex items-center justify-between rounded-lg border border-white/10 bg-[#090B10] px-2.5 py-1.5 text-[11px] text-slate-200 cursor-pointer">
+                            <span>Hide bio</span>
+                            <input
+                              type="checkbox"
+                              checked={Boolean(overrideDraft.hideBio)}
+                              onChange={(e) => setOverrideDraft({ ...overrideDraft, hideBio: e.target.checked })}
+                              className="accent-blue-500"
+                            />
+                          </label>
+                          <label className="flex items-center justify-between rounded-lg border border-white/10 bg-[#090B10] px-2.5 py-1.5 text-[11px] text-slate-200 cursor-pointer">
+                            <span>Hide badges</span>
+                            <input
+                              type="checkbox"
+                              checked={Boolean(overrideDraft.hideBadges)}
+                              onChange={(e) => setOverrideDraft({ ...overrideDraft, hideBadges: e.target.checked })}
+                              className="accent-blue-500"
+                            />
+                          </label>
+                          <label className="flex items-center justify-between rounded-lg border border-white/10 bg-[#090B10] px-2.5 py-1.5 text-[11px] text-slate-200 cursor-pointer">
+                            <span>Hide banner</span>
+                            <input
+                              type="checkbox"
+                              checked={Boolean(overrideDraft.hideBanner)}
+                              onChange={(e) => setOverrideDraft({ ...overrideDraft, hideBanner: e.target.checked })}
+                              className="accent-blue-500"
+                            />
+                          </label>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-1">
+                          <button
+                            type="button"
+                            disabled={savingOverride}
+                            onClick={() =>
+                              handlePersistOverride(
+                                {
+                                  hideCustomLook: false,
+                                  muteUser: Boolean(overrideDraft.muteUser),
+                                  previewAsBlocked: false,
+                                  customNote: overrideDraft.customNote || '',
+                                  blockButton: overrideDraft.blockButton,
+                                  customDisplayName: '',
+                                  customStatus: '',
+                                  customTheme: 'default',
+                                  customAccentColor: '',
+                                  customDecoration: 'default',
+                                  customEffect: 'default',
+                                  customCardLayout: 'default',
+                                  hideBio: false,
+                                  hideBadges: false,
+                                  hideBanner: false,
+                                },
+                                `Reset visual preview for @${user.username} back to their real look.`
+                              )
+                            }
+                            className="rounded-lg border border-white/10 px-2.5 py-1.5 text-[11px] text-slate-300 hover:bg-white/10 disabled:opacity-50"
+                          >
+                            Reset Look
+                          </button>
+                          <button
+                            type="button"
+                            disabled={savingOverride}
+                            onClick={() =>
+                              handlePersistOverride(
+                                overrideDraft,
+                                `Preview style saved for @${user.username} (only you see this).`
+                              )
+                            }
+                            className="rounded-lg bg-blue-600 px-3 py-1.5 text-[11px] font-medium text-white hover:bg-blue-500 disabled:opacity-50"
+                          >
+                            {savingOverride ? 'Saving...' : 'Save Preview (Only You)'}
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span
+                            className={`rounded px-2 py-0.5 text-[10px] font-medium ${
+                              isBlocked
+                                ? 'bg-amber-500/20 text-amber-200 border border-amber-500/40'
+                                : 'bg-white/10 text-slate-300 border border-white/10'
+                            }`}
+                          >
+                            {isBlocked ? 'Blocked by you' : 'Not blocked'}
+                          </span>
+                          <BlockActionButton
+                            config={activeBlockCfg}
+                            isBlocked={isBlocked}
+                            disabled={actionBusy}
+                            compact
+                            onClick={() =>
+                              runAction(
+                                () => onToggleBlock(user.id, !isBlocked),
+                                !isBlocked
+                                  ? `Blocked @${user.username}. Neither of you can message each other.`
+                                  : `Unblocked @${user.username}.`
+                              )
+                            }
+                          />
+                        </div>
+
+                        {viewerAccess && (
+                          <div className="grid grid-cols-3 gap-1.5 text-[10px]">
+                            <div className="rounded-lg border border-white/10 bg-[#090B10] px-2 py-1.5">
+                              <div className="text-slate-400">Messages</div>
+                              <div className={viewerAccess.canDm ? 'text-emerald-300 font-medium' : 'text-amber-300 font-medium'}>
+                                {viewerAccess.canDm ? 'Allowed' : 'Restricted'}
+                              </div>
+                            </div>
+                            <div className="rounded-lg border border-white/10 bg-[#090B10] px-2 py-1.5">
+                              <div className="text-slate-400">Friends</div>
+                              <div className={isFriend || viewerAccess.canFriendRequest ? 'text-emerald-300 font-medium' : 'text-amber-300 font-medium'}>
+                                {isFriend ? 'Friends' : viewerAccess.canFriendRequest ? 'Open' : 'Restricted'}
+                              </div>
+                            </div>
+                            <div className="rounded-lg border border-white/10 bg-[#090B10] px-2 py-1.5">
+                              <div className="text-slate-400">Profile</div>
+                              <div className={!user.profile_restricted ? 'text-emerald-300 font-medium' : 'text-amber-300 font-medium'}>
+                                {!user.profile_restricted ? 'Visible' : 'Limited'}
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="space-y-1.5">
+                          <label className="flex items-center justify-between rounded-lg border border-white/10 bg-[#090B10] px-2.5 py-2 text-[11px] text-slate-200 cursor-pointer">
+                            <span className="inline-flex items-center gap-1.5">
+                              <VolumeX className="w-3.5 h-3.5 text-slate-400" />
+                              Mute user alerts &amp; effects (only for you)
+                            </span>
+                            <input
+                              type="checkbox"
+                              disabled={savingOverride}
+                              checked={Boolean(overrideDraft.muteUser)}
+                              onChange={(e) =>
+                                handlePersistOverride(
+                                  { ...overrideDraft, muteUser: e.target.checked },
+                                  e.target.checked ? 'Muted on your side only.' : 'Unmuted on your side.'
+                                )
+                              }
+                              className="accent-blue-500"
+                            />
+                          </label>
+
+                          <label className="flex items-center justify-between rounded-lg border border-white/10 bg-[#090B10] px-2.5 py-2 text-[11px] text-slate-200 cursor-pointer">
+                            <span>Preview as blocked/restricted (only for you)</span>
+                            <input
+                              type="checkbox"
+                              disabled={savingOverride}
+                              checked={Boolean(overrideDraft.previewAsBlocked)}
+                              onChange={(e) =>
+                                handlePersistOverride(
+                                  { ...overrideDraft, previewAsBlocked: e.target.checked },
+                                  e.target.checked
+                                    ? 'Blocked preview active for you only.'
+                                    : 'Exited blocked preview.'
+                                )
+                              }
+                              className="accent-amber-500"
+                            />
+                          </label>
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            maxLength={120}
+                            value={overrideDraft.customNote || ''}
+                            onChange={(e) => setOverrideDraft({ ...overrideDraft, customNote: e.target.value })}
+                            placeholder="Private note about this user (only you see this)"
+                            className="flex-1 rounded-lg border border-white/10 bg-[#090B10] px-2.5 py-1.5 text-[11px] text-white placeholder-slate-500"
+                          />
+                          <button
+                            type="button"
+                            disabled={savingOverride}
+                            onClick={() => handlePersistOverride(overrideDraft, 'Private note saved for you.')}
+                            className="rounded-lg bg-blue-600 px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-blue-500 disabled:opacity-50"
+                          >
+                            Save
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {customizingBlock && onSaveBlockButtonConfig && (
+                  <div className="rounded-xl border border-amber-500/25 bg-black/45 p-3 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <span className="font-semibold text-white block">Customise Block Button</span>
+                        <span className="text-[10px] text-slate-400">Saved on your side only — never affects @{user.username}</span>
+                      </div>
+                      <BlockActionButton config={draftBlockCfg} isBlocked={isBlocked} compact />
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] text-slate-400 mb-1">Apply Style To</label>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setBlockCfgScope('user')}
+                          className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-colors ${
+                            blockCfgScope === 'user'
+                              ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
+                              : 'border-white/10 bg-[#090B10] text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          Only @{user.username}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setBlockCfgScope('global')}
+                          className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-colors ${
+                            blockCfgScope === 'global'
+                              ? 'border-blue-500/50 bg-blue-500/15 text-blue-200'
+                              : 'border-white/10 bg-[#090B10] text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          All Profiles
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[10px] text-slate-400 mb-1">Style</label>
+                        <select
+                          value={draftBlockCfg.variant || 'outlined'}
+                          onChange={(e) => setDraftBlockCfg({ ...draftBlockCfg, variant: e.target.value as any })}
+                          className="w-full rounded-lg border border-white/10 bg-[#090B10] px-2 py-1.5 text-[11px] text-white"
+                        >
+                          <option value="outlined">Outlined</option>
+                          <option value="soft">Soft Tint</option>
+                          <option value="solid">Solid Fill</option>
+                          <option value="minimal">Minimal</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[10px] text-slate-400 mb-1">Position</label>
+                        <select
+                          value={draftBlockCfg.placement || 'footer'}
+                          onChange={(e) => setDraftBlockCfg({ ...draftBlockCfg, placement: e.target.value as any })}
+                          className="w-full rounded-lg border border-white/10 bg-[#090B10] px-2 py-1.5 text-[11px] text-white"
+                        >
+                          <option value="footer">Bottom Bar (Always Visible)</option>
+                          <option value="header">Top Actions Row</option>
+                          <option value="both">Both Top &amp; Bottom</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[10px] text-slate-400 mb-1">Block Label</label>
+                        <input
+                          type="text"
+                          maxLength={24}
+                          value={draftBlockCfg.label ?? 'Block'}
+                          onChange={(e) => setDraftBlockCfg({ ...draftBlockCfg, label: e.target.value })}
+                          placeholder="Block"
+                          className="w-full rounded-lg border border-white/10 bg-[#090B10] px-2 py-1.5 text-[11px] text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] text-slate-400 mb-1">Unblock Label</label>
+                        <input
+                          type="text"
+                          maxLength={24}
+                          value={draftBlockCfg.unblockLabel ?? 'Unblock'}
+                          onChange={(e) => setDraftBlockCfg({ ...draftBlockCfg, unblockLabel: e.target.value })}
+                          placeholder="Unblock"
+                          className="w-full rounded-lg border border-white/10 bg-[#090B10] px-2 py-1.5 text-[11px] text-white"
+                        />
+                      </div>
+                    </div>
+
+                    <label className="flex items-center justify-between rounded-lg border border-white/10 bg-[#090B10] px-2.5 py-1.5 text-[11px] text-slate-200 cursor-pointer">
+                      <span>Show Ban Icon</span>
+                      <input
+                        type="checkbox"
+                        checked={draftBlockCfg.showIcon !== false}
+                        onChange={(e) => setDraftBlockCfg({ ...draftBlockCfg, showIcon: e.target.checked })}
+                        className="accent-amber-500"
+                      />
+                    </label>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                      <div className="flex items-center gap-1.5">
+                        {BLOCK_COLOR_PRESETS.map((c) => (
+                          <button
+                            key={c.hex}
+                            type="button"
+                            onClick={() => setDraftBlockCfg({ ...draftBlockCfg, color: c.hex })}
+                            title={c.label}
+                            className={`h-5 w-5 rounded-full border transition-transform ${
+                              (draftBlockCfg.color || '#F59E0B').toLowerCase() === c.hex.toLowerCase()
+                                ? 'border-white scale-110'
+                                : 'border-white/20 opacity-80 hover:opacity-100'
+                            }`}
+                            style={{ backgroundColor: c.hex }}
+                          />
+                        ))}
+                        <input
+                          type="color"
+                          value={draftBlockCfg.color || '#F59E0B'}
+                          onChange={(e) => setDraftBlockCfg({ ...draftBlockCfg, color: e.target.value })}
+                          title="Custom colour"
+                          className="h-5 w-6 rounded border border-white/10 bg-transparent cursor-pointer"
+                        />
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {viewerOverride?.blockButton && (
+                          <button
+                            type="button"
+                            disabled={savingBlockCfg}
+                            onClick={handleResetPerUserBlockStyle}
+                            className="rounded-md border border-white/10 px-2 py-1 text-[11px] text-slate-300 hover:bg-white/10 disabled:opacity-50"
+                          >
+                            Reset Override
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setCustomizingBlock(false)}
+                          className="rounded-md border border-white/10 px-2.5 py-1 text-[11px] text-slate-300 hover:bg-white/10"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          disabled={savingBlockCfg}
+                          onClick={handleSaveBlockStyle}
+                          className="rounded-md bg-amber-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-amber-500 disabled:opacity-50"
+                        >
+                          {savingBlockCfg ? 'Saving...' : 'Save Style'}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 {customizingReport && onSaveReportButtonConfig && (
                   <div className="rounded-xl border border-white/10 bg-black/40 p-3 space-y-2.5">
@@ -886,15 +1876,46 @@ export function UserProfileModal({
             ) : undefined
           }
         >
-          {user.profile?.bio && (
+          {actionFeedback && (
+            <div
+              className={`mb-3 rounded-lg border px-3 py-2 text-xs ${
+                actionFeedback.type === 'ok'
+                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
+                  : 'border-red-500/30 bg-red-500/10 text-red-200'
+              }`}
+            >
+              {actionFeedback.text}
+            </div>
+          )}
+
+          {displayedUser.profile_restricted && (
+            <div className="mb-3 flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+              <Lock className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+              <span>{displayedUser.restriction_reason || 'This profile is limited by the user’s privacy settings.'}</span>
+            </div>
+          )}
+
+          {!isSelf && overrideDraft.customNote && (
+            <div className="mb-3 rounded-lg border border-blue-500/25 bg-blue-500/10 px-3 py-2 text-[11px] text-blue-200">
+              <span className="font-semibold">Note (Only for you):</span> {overrideDraft.customNote}
+            </div>
+          )}
+
+          {displayedUser.profile?.bio && (
             <div className="border-t border-white/10 pt-3">
               <p className="text-xs font-medium opacity-70 mb-1">About</p>
-              <p className="text-sm leading-relaxed whitespace-pre-wrap opacity-90">{user.profile.bio}</p>
+              <p className="text-sm leading-relaxed whitespace-pre-wrap opacity-90">{displayedUser.profile.bio}</p>
+            </div>
+          )}
+
+          {!displayedUser.profile_restricted && displayedUser.profile?.show_timezone !== 0 && displayedUser.timezone && (
+            <div className="mt-2.5 text-[11px] opacity-70">
+              Timezone: <span className="font-mono">{displayedUser.timezone}</span>
             </div>
           )}
 
           {badges.length > 0 && (
-            <div className="border-t border-white/10 pt-3">
+            <div className="border-t border-white/10 pt-3 mt-3">
               <div className="flex items-center justify-between mb-2">
                 <p className="text-xs font-medium opacity-75">
                   Badges <span className="font-mono opacity-70">({badges.length})</span>
@@ -968,11 +1989,11 @@ export function UserProfileModal({
             </div>
           )}
 
-          {mutualCommunities.length > 0 && !isSelf && (
-            <div className="border-t border-white/10 pt-3">
+          {displayedMutuals.length > 0 && !isSelf && (
+            <div className="border-t border-white/10 pt-3 mt-3">
               <p className="text-xs font-medium opacity-70 mb-1.5">Mutual Communities</p>
               <div className="flex flex-wrap gap-1.5 text-xs opacity-90">
-                {mutualCommunities.map((c) => (
+                {displayedMutuals.map((c) => (
                   <span key={c.id} className="rounded-md border border-white/10 bg-white/5 px-2 py-0.5 text-[11px]">
                     {c.name}
                   </span>

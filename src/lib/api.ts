@@ -64,8 +64,19 @@ function getAudioContext(): AudioContext | null {
 
 const activeOscillators = new Set<AudioScheduledSourceNode>();
 const activeAudioEls = new Set<HTMLAudioElement>();
+const activeRingtoneCleanups = new Set<() => void>();
+
+export function stopAllRingtones() {
+  for (const fn of Array.from(activeRingtoneCleanups)) {
+    try {
+      fn();
+    } catch {}
+  }
+  activeRingtoneCleanups.clear();
+}
 
 export function stopAllSounds() {
+  stopAllRingtones();
   for (const node of activeOscillators) {
     try {
       node.stop();
@@ -79,6 +90,96 @@ export function stopAllSounds() {
     } catch {}
   }
   activeAudioEls.clear();
+}
+
+export function startIncomingRingtone(volume = 0.22): () => void {
+  stopAllRingtones();
+  let stopped = false;
+
+  const playBurst = () => {
+    if (stopped) return;
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const safeVol = Math.min(0.6, Math.max(0.02, volume));
+
+    const tone = (freq: number, startOffset: number, dur: number, type: OscillatorType = 'sine') => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now + startOffset);
+      gain.gain.setValueAtTime(0.001, now + startOffset);
+      gain.gain.exponentialRampToValueAtTime(safeVol, now + startOffset + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + startOffset + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      activeOscillators.add(osc);
+      osc.onended = () => activeOscillators.delete(osc);
+      osc.start(now + startOffset);
+      osc.stop(now + startOffset + dur + 0.03);
+    };
+
+    // Melodic double-chime ringtone pattern
+    tone(523.25, 0.0, 0.2, 'triangle');
+    tone(659.25, 0.14, 0.2, 'triangle');
+    tone(783.99, 0.28, 0.3, 'sine');
+    tone(659.25, 0.72, 0.18, 'triangle');
+    tone(783.99, 0.86, 0.34, 'sine');
+  };
+
+  playBurst();
+  const timer = window.setInterval(playBurst, 2400);
+
+  const cleanup = () => {
+    if (stopped) return;
+    stopped = true;
+    window.clearInterval(timer);
+    activeRingtoneCleanups.delete(cleanup);
+  };
+  activeRingtoneCleanups.add(cleanup);
+  return cleanup;
+}
+
+export function startOutgoingRingtone(volume = 0.13): () => void {
+  stopAllRingtones();
+  let stopped = false;
+
+  const playPulse = () => {
+    if (stopped) return;
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const safeVol = Math.min(0.45, Math.max(0.02, volume));
+
+    for (const freq of [440, 480]) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.exponentialRampToValueAtTime(safeVol, now + 0.04);
+      gain.gain.setValueAtTime(safeVol, now + 0.72);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.85);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      activeOscillators.add(osc);
+      osc.onended = () => activeOscillators.delete(osc);
+      osc.start(now);
+      osc.stop(now + 0.9);
+    }
+  };
+
+  playPulse();
+  const timer = window.setInterval(playPulse, 3000);
+
+  const cleanup = () => {
+    if (stopped) return;
+    stopped = true;
+    window.clearInterval(timer);
+    activeRingtoneCleanups.delete(cleanup);
+  };
+  activeRingtoneCleanups.add(cleanup);
+  return cleanup;
 }
 
 export function playSynthSound(preset: string, volume = 0.25) {

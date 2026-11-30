@@ -49,6 +49,10 @@ export function VoiceRoom({
   onLeave,
   onSendWs,
   incomingSignalsRef,
+  onOpenProfile,
+  callStatusText,
+  ringingActive = false,
+  onStopRingtone,
 }: {
   roomKey: string;
   roomLabel: string;
@@ -65,6 +69,10 @@ export function VoiceRoom({
   onLeave: () => void;
   onSendWs: (msg: any) => void;
   incomingSignalsRef: React.MutableRefObject<((fromUserId: number, signal: any) => void) | null>;
+  onOpenProfile?: (userId: number) => void;
+  callStatusText?: string | null;
+  ringingActive?: boolean;
+  onStopRingtone?: () => void;
 }) {
   const [micStatus, setMicStatus] = useState<'connecting' | 'connected' | 'mic-unavailable'>('connecting');
   const [speakerVolume, setSpeakerVolume] = useState(80);
@@ -333,10 +341,13 @@ export function VoiceRoom({
     <div className="flex flex-1 flex-col bg-[#0A0D14] min-h-0">
       <div className="flex items-center justify-between gap-4 border-b border-white/10 px-6 py-3.5 bg-[#10131C]">
         <div className="flex items-center gap-3">
-          <Radio className="w-4 h-4 text-emerald-400" />
+          <Radio className={`w-4 h-4 ${ringingActive ? 'text-amber-400 animate-pulse' : 'text-emerald-400'}`} />
           <div>
             <h2 className="font-display text-sm font-semibold text-white">{roomLabel}</h2>
             <p className="text-xs text-slate-400">
+              {callStatusText ? (
+                <span className="text-amber-300 font-medium">{callStatusText} · </span>
+              ) : null}
               WebRTC Voice ·{' '}
               {micStatus === 'connected'
                 ? 'Microphone active'
@@ -346,13 +357,25 @@ export function VoiceRoom({
             </p>
           </div>
         </div>
-        <button
-          onClick={() => setShowInfraNote((v) => !v)}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-slate-300 hover:bg-white/10"
-        >
-          <Info className="w-3.5 h-3.5 text-blue-400" />
-          Audio Connection Info
-        </button>
+        <div className="flex items-center gap-2">
+          {ringingActive && onStopRingtone && (
+            <button
+              type="button"
+              onClick={onStopRingtone}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-500/25"
+            >
+              <VolumeX className="w-3.5 h-3.5" />
+              Mute Ring
+            </button>
+          )}
+          <button
+            onClick={() => setShowInfraNote((v) => !v)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-slate-300 hover:bg-white/10"
+          >
+            <Info className="w-3.5 h-3.5 text-blue-400" />
+            Audio Connection Info
+          </button>
+        </div>
       </div>
 
       {showInfraNote && (
@@ -366,12 +389,15 @@ export function VoiceRoom({
       <div className="flex-1 overflow-y-auto p-6">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 max-w-4xl mx-auto">
           {participants.map((p) => (
-            <div
+            <button
               key={p.user_id}
+              type="button"
+              onClick={() => onOpenProfile?.(p.user_id)}
+              title={`View @${p.username}'s profile`}
               className={`flex flex-col items-center justify-center rounded-xl border p-6 transition-colors ${
                 p.is_speaking && !p.is_muted
                   ? 'border-emerald-500/60 bg-emerald-500/[0.06]'
-                  : 'border-white/10 bg-[#10131C]'
+                  : 'border-white/10 bg-[#10131C] hover:border-blue-500/40'
               }`}
             >
               <div
@@ -407,7 +433,7 @@ export function VoiceRoom({
                   </span>
                 )}
               </div>
-            </div>
+            </button>
           ))}
         </div>
 

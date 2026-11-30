@@ -48,6 +48,63 @@ export interface ReportButtonConfig {
   showIcon?: boolean;
 }
 
+export interface BlockButtonConfig {
+  variant?: 'outlined' | 'solid' | 'soft' | 'minimal';
+  color?: string;
+  label?: string;
+  unblockLabel?: string;
+  placement?: 'footer' | 'header' | 'both';
+  showIcon?: boolean;
+}
+
+export type ProfileViewPrivacy = 'everyone' | 'mutuals' | 'friends' | 'nobody';
+export type ProfileCardVisibility = 'full' | 'minimal';
+
+export interface ViewerUserOverride {
+  hideCustomLook?: boolean;
+  muteUser?: boolean;
+  previewAsBlocked?: boolean;
+  customNote?: string;
+  blockButton?: BlockButtonConfig | null;
+  customDisplayName?: string;
+  customStatus?: string;
+  customTheme?: 'default' | 'obsidian' | 'cobalt' | 'emerald' | 'amber' | 'aurora' | 'cyberpunk' | 'crimson' | 'sakura';
+  customAccentColor?: string;
+  customDecoration?:
+    | 'default'
+    | 'none'
+    | 'minimal-hairline'
+    | 'titanium-frame'
+    | 'pulse-ring'
+    | 'orbit'
+    | 'holo-grid'
+    | 'cyber-neon'
+    | 'prism'
+    | 'sakura-petal'
+    | 'solar-flare'
+    | 'frost-crystal'
+    | 'crimson-edge';
+  customEffect?:
+    | 'default'
+    | 'none'
+    | 'aurora-drift'
+    | 'starfield'
+    | 'grid-shimmer'
+    | 'neon-scan'
+    | 'sakura-drift'
+    | 'ember-glow';
+  customCardLayout?: 'default' | 'standard' | 'compact' | 'centered';
+  hideBio?: boolean;
+  hideBadges?: boolean;
+  hideBanner?: boolean;
+}
+
+export interface ViewerBlockSettings {
+  showBlockSectionOnProfiles?: boolean;
+  defaultHideBlockedTheme?: boolean;
+  hideBlockedMessages?: boolean;
+}
+
 export interface ProfileThemeConfig {
   primaryColor?: string;
   secondaryColor?: string;
@@ -67,6 +124,9 @@ export interface ProfileThemeConfig {
   cardLayout?: 'standard' | 'compact' | 'centered';
   statusStyle?: 'subtle' | 'pill' | 'accent';
   reportButton?: ReportButtonConfig;
+  blockButton?: BlockButtonConfig;
+  viewerOverrides?: Record<string, ViewerUserOverride>;
+  blockSettings?: ViewerBlockSettings;
 }
 
 export interface SavedTheme {
@@ -136,6 +196,8 @@ export interface UserProfile {
   message_style: 'cozy' | 'compact' | 'minimal';
   privacy_dm: 'everyone' | 'friends' | 'nobody';
   privacy_friend_req: 'everyone' | 'mutuals' | 'nobody';
+  privacy_profile_view?: ProfileViewPrivacy;
+  profile_card_visibility?: ProfileCardVisibility;
   show_timezone: number;
   sound_notifications: number;
   desktop_notifications: number;
@@ -146,6 +208,20 @@ export interface UserProfile {
   time_format: 'auto' | '12h' | '24h';
   phone: string;
   theme_config?: ProfileThemeConfig;
+}
+
+export interface ViewerAccessInfo {
+  iBlockedThem: boolean;
+  canDm: boolean;
+  dmReason?: string;
+  canFriendRequest: boolean;
+  friendRequestReason?: string;
+  friendRequestStatus?: 'none' | 'incoming' | 'outgoing' | 'friends';
+  friendRequestId?: number | null;
+  dmPolicy: 'everyone' | 'friends' | 'nobody';
+  friendReqPolicy: 'everyone' | 'mutuals' | 'nobody';
+  profileViewPolicy: ProfileViewPrivacy;
+  profileCardVisibility: ProfileCardVisibility;
 }
 
 export interface PublicUser {
@@ -167,6 +243,8 @@ export interface PublicUser {
   profile: UserProfile;
   badges: Badge[];
   permissions?: ModeratorPermissions | null;
+  profile_restricted?: boolean;
+  restriction_reason?: string;
 }
 
 export interface AuthUser extends PublicUser {
@@ -196,6 +274,7 @@ export interface Conversation {
   participants: PublicUser[];
   last_message?: Message | null;
   read_states?: { user_id: number; last_read_message_id: number }[];
+  dm_block_state?: 'none' | 'blocked_by_me' | 'blocked_by_other';
 }
 
 export interface CommunityRole {

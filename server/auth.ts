@@ -283,11 +283,16 @@ export function hydratePublicUser(userId: number, onlineSet?: Set<number>): Publ
     db.prepare(`UPDATE profiles SET custom_status = '', status_expires_at = NULL WHERE user_id = ?`).run(userId);
   }
 
+  const rawThemeConfig = parsedThemeConfig as Record<string, any>;
+  const { viewerOverrides: _vo, blockSettings: _bs, blockButton: _bb, ...publicThemeConfig } = rawThemeConfig || {};
+
   const profile: UserProfile = {
     ...(rawProfile as UserProfile),
+    privacy_profile_view: (rawProfile?.privacy_profile_view || 'everyone') as UserProfile['privacy_profile_view'],
+    profile_card_visibility: (rawProfile?.profile_card_visibility || 'full') as UserProfile['profile_card_visibility'],
     custom_status: customStatus,
     status_expires_at: statusExpiresAt,
-    theme_config: parsedThemeConfig,
+    theme_config: publicThemeConfig,
   };
 
   const badges = db.prepare(`
@@ -319,8 +324,21 @@ export function hydrateAuthUser(userId: number, onlineSet?: Set<number>): AuthUs
   const emailRow = db.prepare(`SELECT email, mfa_enabled FROM users WHERE id = ?`).get(userId) as
     | { email: string; mfa_enabled: number }
     | undefined;
+  const rawProfile = db.prepare(`SELECT theme_config_json FROM profiles WHERE user_id = ?`).get(userId) as
+    | { theme_config_json?: string }
+    | undefined;
+  let fullThemeConfig = pub.profile.theme_config || {};
+  try {
+    if (rawProfile?.theme_config_json) {
+      fullThemeConfig = JSON.parse(rawProfile.theme_config_json);
+    }
+  } catch {}
   return {
     ...pub,
+    profile: {
+      ...pub.profile,
+      theme_config: fullThemeConfig,
+    },
     email: emailRow?.email || '',
     mfa_enabled: emailRow?.mfa_enabled === 1,
   };
