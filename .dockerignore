@@ -1,0 +1,12 @@
+node_modules
+dist
+.env
+.env.local
+relay.db
+relay.db-shm
+relay.db-wal
+*.db
+*.db-shm
+*.db-wal
+uploads
+1234*

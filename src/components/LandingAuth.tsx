@@ -583,10 +583,10 @@ export function LandingAuth({
                     <div className="pl-6 pt-1 space-y-2">
                       <div className="flex items-center gap-2">
                         <input
-                          type="url"
+                          type="text"
                           value={serverUrlInput}
                           onChange={(e) => setServerUrlInput(e.target.value)}
-                          placeholder="https://your-relay-backend.example.com"
+                          placeholder="https://your-relay-server.onrender.com"
                           className="flex-1 rounded-lg border border-white/15 bg-[#090B10] px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
                         />
                         <button
@@ -597,6 +597,7 @@ export function LandingAuth({
                               setError('Enter a valid http:// or https:// backend server URL.');
                               return;
                             }
+                            if (saved) setServerUrlInput(saved);
                             setError(null);
                             loadBootstrapStatus(false);
                           }}

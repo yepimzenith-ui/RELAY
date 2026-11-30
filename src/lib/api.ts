@@ -5,8 +5,12 @@ const API_ORIGIN_STORAGE_KEY = 'relay_api_origin';
 
 export function sanitizeHttpOrigin(raw: string | null | undefined): string {
   if (!raw || typeof raw !== 'string') return '';
-  const trimmed = raw.trim().replace(/\/+$/, '');
+  let trimmed = raw.trim().replace(/\/+$/, '');
   if (!trimmed) return '';
+  if (!/^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(trimmed)) {
+    const isLocal = /^(localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d+)?(\/|$)/i.test(trimmed);
+    trimmed = `${isLocal ? 'http://' : 'https://'}${trimmed}`;
+  }
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
@@ -99,10 +103,11 @@ export async function api<T = any>(path: string, options: RequestInit = {}): Pro
 
   const contentType = res.headers.get('content-type') || '';
   if (!contentType.includes('application/json')) {
+    const isHtml = contentType.includes('text/html');
     const err: any = new Error(
-      res.status === 404 || res.status === 405
-        ? 'Relay backend API was not found on this host. If hosted on static GitHub Pages, start or connect a Relay Node backend server.'
-        : `Unexpected non-JSON server response (${res.status}).`
+      isHtml || res.status === 404 || res.status === 405
+        ? 'This host is serving a static webpage (HTML) instead of the Relay Node API server. Static hosts like GitHub Pages cannot run the backend directly — host the app on a Node server (such as Render, Railway, or Docker) or enter your running Relay backend URL below.'
+        : `Unexpected server response (${res.status}).`
     );
     err.status = res.status;
     err.isBackendOffline = true;
