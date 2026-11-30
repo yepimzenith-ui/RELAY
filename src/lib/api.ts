@@ -1,6 +1,65 @@
 // Session token is held strictly in JS memory (never localStorage or sessionStorage)
 let memoryToken: string | null = null;
 
+const API_ORIGIN_STORAGE_KEY = 'relay_api_origin';
+
+export function sanitizeHttpOrigin(raw: string | null | undefined): string {
+  if (!raw || typeof raw !== 'string') return '';
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return '';
+    }
+    return parsed.origin;
+  } catch {
+    return '';
+  }
+}
+
+export function getApiOrigin(): string {
+  if (typeof window !== 'undefined') {
+    try {
+      const saved = sanitizeHttpOrigin(window.sessionStorage.getItem(API_ORIGIN_STORAGE_KEY));
+      if (saved) return saved;
+    } catch {}
+  }
+  const envUrl = sanitizeHttpOrigin((import.meta as any).env?.VITE_API_URL);
+  return envUrl;
+}
+
+export function setCustomApiOrigin(raw: string | null): string {
+  const clean = sanitizeHttpOrigin(raw);
+  if (typeof window !== 'undefined') {
+    try {
+      if (clean) {
+        window.sessionStorage.setItem(API_ORIGIN_STORAGE_KEY, clean);
+      } else {
+        window.sessionStorage.removeItem(API_ORIGIN_STORAGE_KEY);
+      }
+    } catch {}
+  }
+  return clean;
+}
+
+export function buildApiUrl(path: string): string {
+  const origin = getApiOrigin();
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  return origin ? `${origin}/api${normalizedPath}` : `/api${normalizedPath}`;
+}
+
+export function getWsUrl(): string {
+  const origin = getApiOrigin();
+  if (origin) {
+    const parsed = new URL(origin);
+    const proto = parsed.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${proto}//${parsed.host}/ws`;
+  }
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${proto}//${window.location.host}/ws`;
+}
+
 export function setMemoryToken(token: string | null) {
   memoryToken = token;
 }
@@ -22,13 +81,42 @@ export async function api<T = any>(path: string, options: RequestInit = {}): Pro
     headers['Authorization'] = `Bearer ${memoryToken}`;
   }
 
-  const res = await fetch(`/api${path}`, {
-    ...options,
-    headers,
-    credentials: 'include',
-  });
+  let res: Response;
+  try {
+    res = await fetch(buildApiUrl(path), {
+      ...options,
+      headers,
+      credentials: 'include',
+    });
+  } catch {
+    const err: any = new Error(
+      'Unable to reach the Relay backend server. Ensure the Node server is running or connect a backend URL.'
+    );
+    err.status = 0;
+    err.isBackendOffline = true;
+    throw err;
+  }
 
-  const data = await res.json().catch(() => ({}));
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    const err: any = new Error(
+      res.status === 404 || res.status === 405
+        ? 'Relay backend API was not found on this host. If hosted on static GitHub Pages, start or connect a Relay Node backend server.'
+        : `Unexpected non-JSON server response (${res.status}).`
+    );
+    err.status = res.status;
+    err.isBackendOffline = true;
+    throw err;
+  }
+
+  const data = await res.json().catch(() => null);
+  if (!data || typeof data !== 'object') {
+    const err: any = new Error(`Invalid response from server (${res.status}).`);
+    err.status = res.status;
+    err.isBackendOffline = true;
+    throw err;
+  }
+
   if (!res.ok) {
     const err: any = new Error(data.error || `Request failed (${res.status})`);
     err.status = res.status;

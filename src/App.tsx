@@ -28,6 +28,7 @@ import {
 import {
   api,
   getMemoryToken,
+  getWsUrl,
   playSynthSound,
   setMemoryToken,
   startIncomingRingtone,
@@ -75,6 +76,7 @@ type MainView =
 export default function App() {
   const [booting, setBooting] = useState(true);
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  const [requireEmailVerification, setRequireEmailVerification] = useState(false);
   const [emailProviderConfigured, setEmailProviderConfigured] = useState(false);
   const [gateVerifyCode, setGateVerifyCode] = useState('');
   const [gateNewEmail, setGateNewEmail] = useState('');
@@ -263,21 +265,25 @@ export default function App() {
     } catch {}
   }, [currentUser?.id, isDarkTheme, showMemberList, sidebarMode, mainView]);
 
-  const refreshMe = useCallback(async () => {
+  const refreshMe = useCallback(async (): Promise<{ user: AuthUser; requireEmailVerification: boolean } | null> => {
     try {
       const res = await api<{
         user: AuthUser;
+        requireEmailVerification?: boolean;
         emailProviderConfigured?: boolean;
       }>('/auth/me');
+      const reqVer = Boolean(res.requireEmailVerification);
       setCurrentUser(res.user);
+      setRequireEmailVerification(reqVer);
       setEmailProviderConfigured(Boolean(res.emailProviderConfigured));
       if (res.user.account_status === 'banned' || res.user.account_status === 'suspended') {
         const enf = await api<{ enforcements: Enforcement[] }>('/my-enforcements');
         setMyEnforcements(enf.enforcements);
       }
-      return res.user;
+      return { user: res.user, requireEmailVerification: reqVer };
     } catch {
       setCurrentUser(null);
+      setRequireEmailVerification(false);
       return null;
     }
   }, []);
@@ -307,8 +313,10 @@ export default function App() {
           });
         }
       }
-      const u = await refreshMe();
-      if (u && u.email_verified === 1) await refreshAllData();
+      const me = await refreshMe();
+      if (me && (me.user.email_verified === 1 || !me.requireEmailVerification)) {
+        await refreshAllData();
+      }
       setBooting(false);
     })();
   }, [refreshMe, refreshAllData]);
@@ -379,8 +387,7 @@ export default function App() {
     let reconnectTimer: number | null = null;
 
     const connect = () => {
-      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const ws = new WebSocket(`${proto}//${window.location.host}/ws`);
+      const ws = new WebSocket(getWsUrl());
       wsRef.current = ws;
 
       ws.onopen = () => {
@@ -838,8 +845,10 @@ export default function App() {
         onAuthenticated={async (user, token, extra) => {
           setMemoryToken(token);
           setCurrentUser(user);
+          const reqVer = Boolean(extra?.requiresVerification);
+          setRequireEmailVerification(reqVer);
           if (extra?.recoveryCode) setOneTimeRecoveryNotice(extra.recoveryCode);
-          if (user.email_verified === 1) {
+          if (user.email_verified === 1 || !reqVer) {
             await refreshAllData();
           } else {
             await refreshMe();
@@ -849,8 +858,8 @@ export default function App() {
     );
   }
 
-  // Email Verification Gate (Blocks main workspace until verified)
-  if (currentUser.email_verified === 0) {
+  // Email Verification Gate (Blocks main workspace only when Platform Owner enables email verification)
+  if (requireEmailVerification && currentUser.email_verified === 0) {
     return (
       <div className="min-h-screen bg-[#090B10] flex items-center justify-center p-6 text-slate-100">
         <div className="w-full max-w-md rounded-2xl border border-white/10 bg-[#10131C] p-7 shadow-2xl space-y-5">

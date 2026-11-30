@@ -18,6 +18,34 @@ async function startServer() {
 
   const app = express();
   app.set('trust proxy', 1);
+
+  // Explicit allowlisted CORS support for decoupled frontend deployments (e.g. GitHub Pages -> API server)
+  const allowedOrigins = new Set<string>();
+  for (const raw of (process.env.CORS_ORIGIN || process.env.ALLOWED_ORIGINS || '').split(',')) {
+    const trimmed = raw.trim().replace(/\/+$/, '');
+    if (trimmed) allowedOrigins.add(trimmed);
+  }
+  if (process.env.APP_URL) {
+    try {
+      allowedOrigins.add(new URL(process.env.APP_URL).origin);
+    } catch {}
+  }
+
+  app.use((req, res, next) => {
+    const origin = req.headers.origin;
+    if (origin && allowedOrigins.has(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
+      if (req.method === 'OPTIONS') {
+        return res.status(204).end();
+      }
+    }
+    next();
+  });
+
   app.use(express.json({ limit: '2mb' }));
 
   // Mount API routes
@@ -31,6 +59,10 @@ async function startServer() {
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, service: 'RELAY' });
+  });
+
+  app.use('/api/*', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
   });
 
   const server = http.createServer(app);

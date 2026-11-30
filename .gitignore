@@ -6,3 +6,11 @@ coverage/
 *.log
 .env*
 !.env.example
+relay.db
+relay.db-shm
+relay.db-wal
+*.db
+*.db-shm
+*.db-wal
+uploads/*
+!uploads/.gitkeep

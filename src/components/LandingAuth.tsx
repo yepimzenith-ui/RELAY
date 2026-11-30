@@ -13,11 +13,12 @@ import {
   Lock,
   MailCheck,
   Shield,
+  Server,
   Sparkles,
   Volume2,
   X,
 } from 'lucide-react';
-import { api, setMemoryToken } from '../lib/api';
+import { api, getApiOrigin, setCustomApiOrigin, setMemoryToken } from '../lib/api';
 import { RelayLogo } from './RelayLogo';
 import type { AuthUser } from '../types';
 
@@ -50,13 +51,21 @@ export function LandingAuth({
   onAuthenticated,
 }: {
   initialBanner?: { type: 'ok' | 'err'; text: string } | null;
-  onAuthenticated: (user: AuthUser, token: string, extra?: { recoveryCode?: string }) => void;
+  onAuthenticated: (
+    user: AuthUser,
+    token: string,
+    extra?: { recoveryCode?: string; requiresVerification?: boolean }
+  ) => void;
 }) {
   const [mode, setMode] = useState<AuthMode>('login');
   const [recoverTab, setRecoverTab] = useState<RecoverTab>('email');
   const [hasOwner, setHasOwner] = useState<boolean | null>(null);
   const [allowReg, setAllowReg] = useState(true);
   const [requiresOwnerPasscode, setRequiresOwnerPasscode] = useState(false);
+  const [backendStatus, setBackendStatus] = useState<'checking' | 'online' | 'offline'>('checking');
+  const [backendError, setBackendError] = useState<string | null>(null);
+  const [showServerConnect, setShowServerConnect] = useState(false);
+  const [serverUrlInput, setServerUrlInput] = useState(() => getApiOrigin());
 
   const [identifier, setIdentifier] = useState('');
   const [username, setUsername] = useState('');
@@ -97,6 +106,35 @@ export function LandingAuth({
   const [error, setError] = useState<string | null>(initialBanner?.type === 'err' ? initialBanner.text : null);
   const [notice, setNotice] = useState<string | null>(initialBanner?.type === 'ok' ? initialBanner.text : null);
 
+  const loadBootstrapStatus = async (preserveMode = false) => {
+    setBackendStatus('checking');
+    setBackendError(null);
+    const pathname = window.location.pathname;
+    try {
+      const res = await api<{
+        hasOwner: boolean;
+        allowRegistration: boolean;
+        requiresOwnerPasscode: boolean;
+      }>('/auth/bootstrap-status');
+      setBackendStatus('online');
+      setBackendError(null);
+      setHasOwner(res.hasOwner);
+      setAllowReg(res.allowRegistration);
+      setRequiresOwnerPasscode(res.requiresOwnerPasscode);
+      if (!preserveMode && !res.hasOwner && pathname !== '/reset-password') {
+        setMode('claim-owner');
+      } else if (res.hasOwner && mode === 'claim-owner') {
+        setMode('login');
+      }
+    } catch (err: any) {
+      setBackendStatus('offline');
+      setBackendError(
+        err?.message || 'Unable to reach the Relay backend server. Ensure the Node server is running.'
+      );
+      setHasOwner(null);
+    }
+  };
+
   useEffect(() => {
     const pathname = window.location.pathname;
     const params = new URLSearchParams(window.location.search);
@@ -123,16 +161,7 @@ export function LandingAuth({
       setMode('reset-password');
     }
 
-    api<{ hasOwner: boolean; allowRegistration: boolean; requiresOwnerPasscode: boolean }>('/auth/bootstrap-status')
-      .then((res) => {
-        setHasOwner(res.hasOwner);
-        setAllowReg(res.allowRegistration);
-        setRequiresOwnerPasscode(res.requiresOwnerPasscode);
-        if (!res.hasOwner && pathname !== '/reset-password') {
-          setMode('claim-owner');
-        }
-      })
-      .catch(() => setHasOwner(true));
+    loadBootstrapStatus(false);
   }, []);
 
   const pwStrength = useMemo(() => evaluatePassword(password), [password]);
@@ -185,6 +214,7 @@ export function LandingAuth({
           token?: string;
           user?: AuthUser;
           mfaRequired?: boolean;
+          requireEmailVerification?: boolean;
         }>('/auth/login', {
           method: 'POST',
           body: JSON.stringify({
@@ -199,12 +229,16 @@ export function LandingAuth({
           return;
         }
         setMemoryToken(res.token);
-        onAuthenticated(res.user, res.token);
+        onAuthenticated(res.user, res.token, {
+          requiresVerification: Boolean(res.requireEmailVerification),
+        });
       } else if (mode === 'signup') {
         const res = await api<{
           token: string;
           user: AuthUser;
           recoveryCode: string;
+          requiresVerification?: boolean;
+          requireEmailVerification?: boolean;
           deliveredExternally?: boolean;
           deliveryError?: string;
           emailProviderConfigured?: boolean;
@@ -219,17 +253,24 @@ export function LandingAuth({
           }),
         });
         setMemoryToken(res.token);
-        setPendingSession({
-          user: res.user,
-          token: res.token,
-          recoveryCode: res.recoveryCode,
-          deliveredExternally: res.deliveredExternally,
-          deliveryError: res.deliveryError,
-          emailProviderConfigured: res.emailProviderConfigured,
-        });
-        setVerifyInput('');
-        setChangeEmailInput(res.user.email);
-        setMode('verify');
+        if (res.requiresVerification) {
+          setPendingSession({
+            user: res.user,
+            token: res.token,
+            recoveryCode: res.recoveryCode,
+            deliveredExternally: res.deliveredExternally,
+            deliveryError: res.deliveryError,
+            emailProviderConfigured: res.emailProviderConfigured,
+          });
+          setVerifyInput('');
+          setChangeEmailInput(res.user.email);
+          setMode('verify');
+        } else {
+          onAuthenticated(res.user, res.token, {
+            recoveryCode: res.recoveryCode,
+            requiresVerification: false,
+          });
+        }
       } else if (mode === 'claim-owner') {
         const res = await api<{ token: string; user: AuthUser; recoveryCode: string }>('/auth/claim-owner', {
           method: 'POST',
@@ -243,7 +284,10 @@ export function LandingAuth({
           }),
         });
         setMemoryToken(res.token);
-        onAuthenticated(res.user, res.token, { recoveryCode: res.recoveryCode });
+        onAuthenticated(res.user, res.token, {
+          recoveryCode: res.recoveryCode,
+          requiresVerification: false,
+        });
       } else if (mode === 'reset-password') {
         await api('/auth/reset-password', {
           method: 'POST',
@@ -485,7 +529,7 @@ export function LandingAuth({
 
             <div className="relative overflow-hidden rounded-2xl border border-white/10 bg-[#10131C] aspect-[16/9] shadow-xl">
               <img
-                src="/src/assets/images/relay_hero_banner_1795682018504.jpg"
+                src={`${((import.meta as any).env?.BASE_URL || '/').replace(/\/$/, '')}/src/assets/images/relay_hero_banner_1795682018504.jpg`}
                 alt="Relay modern architectural communication workspace"
                 referrerPolicy="no-referrer"
                 className="h-full w-full object-cover"
@@ -507,6 +551,78 @@ export function LandingAuth({
             className="lg:col-span-6 flex flex-col justify-center"
           >
             <div className="rounded-2xl border border-white/10 bg-[#10131C]/95 backdrop-blur-sm p-6 sm:p-8 shadow-2xl">
+              {backendStatus === 'offline' && (
+                <div className="mb-5 rounded-xl border border-amber-500/35 bg-amber-500/10 p-3.5 text-xs space-y-2.5">
+                  <div className="flex items-start gap-2.5 text-amber-200">
+                    <Server className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
+                    <div className="space-y-1">
+                      <div className="font-semibold text-amber-300">Relay Backend Server Not Connected</div>
+                      <p className="text-slate-300 leading-relaxed">
+                        {backendError ||
+                          'Sign in, account creation, and claiming ownership require the Relay Node/SQLite server (`npm run build && npm start`). Static hosts like GitHub Pages cannot run the backend directly unless connected to a hosted Relay server URL.'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 pl-6">
+                    <button
+                      type="button"
+                      onClick={() => loadBootstrapStatus(false)}
+                      className="rounded-md bg-amber-500/20 border border-amber-500/30 px-2.5 py-1 font-medium text-amber-200 hover:bg-amber-500/30 transition-colors"
+                    >
+                      Retry Connection
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowServerConnect((v) => !v)}
+                      className="rounded-md border border-white/15 bg-white/5 px-2.5 py-1 font-medium text-slate-200 hover:bg-white/10 transition-colors"
+                    >
+                      {showServerConnect ? 'Hide Server URL' : 'Connect Backend URL'}
+                    </button>
+                  </div>
+                  {showServerConnect && (
+                    <div className="pl-6 pt-1 space-y-2">
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="url"
+                          value={serverUrlInput}
+                          onChange={(e) => setServerUrlInput(e.target.value)}
+                          placeholder="https://your-relay-backend.example.com"
+                          className="flex-1 rounded-lg border border-white/15 bg-[#090B10] px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const saved = setCustomApiOrigin(serverUrlInput);
+                            if (!saved && serverUrlInput.trim()) {
+                              setError('Enter a valid http:// or https:// backend server URL.');
+                              return;
+                            }
+                            setError(null);
+                            loadBootstrapStatus(false);
+                          }}
+                          className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-500"
+                        >
+                          Connect
+                        </button>
+                      </div>
+                      {getApiOrigin() && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setServerUrlInput('');
+                            setCustomApiOrigin(null);
+                            loadBootstrapStatus(false);
+                          }}
+                          className="text-[11px] text-slate-400 hover:text-white underline"
+                        >
+                          Reset to default same-origin (/api)
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {mode !== 'verify' && mode !== 'reset-password' && (
                 <div className="flex flex-wrap items-center gap-1 rounded-xl bg-[#090B10] p-1 border border-white/5 mb-6">
                   {hasOwner === false && (

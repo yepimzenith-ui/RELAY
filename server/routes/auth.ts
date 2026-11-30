@@ -94,6 +94,21 @@ function awardDefaultRelayBoostBadge(userId: number) {
   }
 }
 
+function isEmailVerificationRequired(): boolean {
+  const row = db
+    .prepare(`SELECT value FROM platform_settings WHERE key = 'require_email_verification'`)
+    .get() as { value: string } | undefined;
+  return row?.value === 'true';
+}
+
+function normalizeLoginIdentifier(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('@') && !trimmed.slice(1).includes('@')) {
+    return trimmed.slice(1);
+  }
+  return trimmed;
+}
+
 router.get('/bootstrap-status', (_req, res) => {
   const ownerRow = db.prepare(`SELECT id FROM users WHERE role = 'owner' LIMIT 1`).get();
   const regRow = db.prepare(`SELECT value FROM platform_settings WHERE key = 'allow_registration'`).get() as { value: string } | undefined;
@@ -103,6 +118,7 @@ router.get('/bootstrap-status', (_req, res) => {
     allowRegistration: regRow?.value !== 'false',
     requiresOwnerPasscode,
     emailProviderConfigured: isEmailProviderConfigured(),
+    requireEmailVerification: isEmailVerificationRequired(),
   });
 });
 
@@ -243,16 +259,27 @@ router.post('/signup', async (req, res) => {
   });
 
   const userId = tx();
-  const ver = await issueEmailVerification(userId, cleanUsername, cleanEmail, req);
+  const requiresVerification = isEmailVerificationRequired();
+  const ver =
+    requiresVerification || isEmailProviderConfigured()
+      ? await issueEmailVerification(userId, cleanUsername, cleanEmail, req)
+      : { deliveredExternally: false, deliveryProvider: 'none', deliveryError: undefined };
   const { token, ttlMs } = createSessionForUser(userId, req, true);
   setSessionCookie(req, res, token, ttlMs);
-  recordSecurityEvent(userId, 'account_created', req, 'Account registered; verification pending');
+  recordSecurityEvent(
+    userId,
+    'account_created',
+    req,
+    requiresVerification ? 'Account registered; verification pending' : 'Account registered'
+  );
   const user = hydrateAuthUser(userId, realtimeHub.getOnlineUserIds());
 
   res.status(201).json({
     token,
     user,
     recoveryCode,
+    requiresVerification,
+    requireEmailVerification: requiresVerification,
     deliveredExternally: ver.deliveredExternally,
     deliveryError: ver.deliveredExternally ? undefined : ver.deliveryError,
     emailProvider: ver.deliveryProvider,
@@ -271,7 +298,10 @@ router.post('/login', (req, res) => {
     return res.status(400).json({ error: 'Email or username and password are required.' });
   }
 
-  const cleanId = identifier.trim();
+  const cleanId = normalizeLoginIdentifier(identifier);
+  if (!cleanId) {
+    return res.status(400).json({ error: 'Email or username and password are required.' });
+  }
   const row = db.prepare(`
     SELECT id, password_hash, mfa_enabled, mfa_secret, mfa_backup_codes_json
     FROM users WHERE username = ? OR email = ?
@@ -321,6 +351,7 @@ router.post('/login', (req, res) => {
   res.json({
     token,
     user,
+    requireEmailVerification: isEmailVerificationRequired(),
     emailProviderConfigured: isEmailProviderConfigured(),
     emailProvider: getEmailProviderStatus().provider,
   });
@@ -506,7 +537,7 @@ router.post('/forgot-password', async (req, res) => {
   if (typeof emailOrUsername !== 'string' || !emailOrUsername.trim()) {
     return res.status(400).json({ error: 'Please enter your email address or username.' });
   }
-  const clean = emailOrUsername.trim();
+  const clean = normalizeLoginIdentifier(emailOrUsername);
   const user = db.prepare(`SELECT id, username, email FROM users WHERE email = ? OR username = ?`).get(clean.toLowerCase(), clean) as
     | { id: number; username: string; email: string }
     | undefined;
@@ -578,7 +609,7 @@ router.post('/recover', (req, res) => {
     return res.status(400).json({ error: 'New password must be at least 8 characters.' });
   }
 
-  const cleanId = identifier.trim();
+  const cleanId = normalizeLoginIdentifier(identifier);
   const user = db.prepare(`SELECT id, recovery_code_hash FROM users WHERE username = ? OR email = ?`).get(cleanId, cleanId.toLowerCase()) as
     | { id: number; recovery_code_hash: string | null }
     | undefined;
@@ -624,6 +655,7 @@ router.get('/me', requireAuth, (req: AuthenticatedRequest, res) => {
   const providerStatus = getEmailProviderStatus();
   res.json({
     user,
+    requireEmailVerification: isEmailVerificationRequired(),
     emailProviderConfigured: providerStatus.configured,
     emailProvider: providerStatus.provider,
   });
